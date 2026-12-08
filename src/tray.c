@@ -766,11 +766,11 @@ struct icon_renderer {
     gboolean (*png)(GObject *, gchar **, gsize *, const char *, char **, char **, GError **);
 };
 
-static GBytes *render_menu_png(const struct icon_renderer *renderer, const char *path)
+static GBytes *render_menu_png(const struct icon_renderer *renderer, const char *path, int size)
 {
     if (!path || !renderer->load || !renderer->png)
         return NULL;
-    g_autoptr(GObject) image = renderer->load(path, 44, 44, TRUE, NULL);
+    g_autoptr(GObject) image = renderer->load(path, size, size, TRUE, NULL);
     if (!image)
         return NULL;
     g_autofree gchar *pixels = NULL;
@@ -841,6 +841,8 @@ static void load_icons(struct tray *tray, const char *directory)
 
     // Plasma loads SVG directly. DBusMenu consumers can also receive PNG bytes.
     bool use_svg = desktop_matches("KDE", "Plasma");
+    bool compact_menu = !use_svg && desktop_matches("GNOME", NULL);
+    g_autofree char *compact_dir = compact_menu ? g_build_filename(directory, "16", NULL) : NULL;
     const char *menu_names[MENU_ICON_COUNT] = {
         [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
         [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log", [QUIT] = "exit",
@@ -850,9 +852,12 @@ static void load_icons(struct tray *tray, const char *directory)
             continue;
         struct menu_icon *icon = &tray->menu_icons[i];
         g_autofree char *svg = g_strconcat(menu_names[i], ".svg", NULL);
-        g_autofree char *path = icon_path(directory, svg);
+        g_autofree char *path = compact_dir ? icon_path(compact_dir, svg) : NULL;
+        bool compact_icon = path != NULL;
+        if (!path)
+            path = icon_path(directory, svg);
         if (!use_svg)
-            icon->png = render_menu_png(&renderer, path);
+            icon->png = render_menu_png(&renderer, path, compact_icon ? 32 : 44);
         if (!icon->png)
             icon->svg = g_steal_pointer(&path);
     }

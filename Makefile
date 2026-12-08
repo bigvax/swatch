@@ -41,7 +41,7 @@ SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c
 HEADERS := src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg))
+ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg))
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 
 .PHONY: all swatch deb clean remove-legacy-icons

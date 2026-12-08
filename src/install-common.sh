@@ -8,6 +8,7 @@ swatch_files=(
     icons/data-information.svg icons/data-error.svg icons/data-success.svg
     icons/play.svg icons/stop.svg icons/globe.svg icons/log.svg
     icons/refresh.svg icons/configure.svg icons/exit.svg
+    icons/16/{play,stop,globe,log,refresh,configure,exit}.svg
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt
@@ -20,7 +21,7 @@ swatch_legacy_files=(
     icons/refresh.png icons/configure.png icons/application-exit.png icons/application-exit.svg
     icons/data-information.png icons/data-error.png
 )
-swatch_dirs=(lib dart-sass/src dart-sass icons doc)
+swatch_dirs=(lib dart-sass/src dart-sass icons/16 icons doc)
 
 die() {
     printf 'Swatch: %s\n' "$*" >&2
