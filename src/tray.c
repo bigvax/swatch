@@ -839,9 +839,8 @@ static void load_icons(struct tray *tray, const char *directory)
     tray->info_icon = icon_uri(directory, "data-information.svg");
     tray->error_icon = icon_uri(directory, "data-error.svg");
 
-    // Plasma loads SVG directly. DBusMenu consumers can also receive PNG bytes.
-    bool use_svg = desktop_matches("KDE", "Plasma");
-    bool compact_menu = !use_svg && desktop_matches("GNOME", NULL);
+    // Send the image itself so the panel can pick up artwork changes at the same path.
+    bool compact_menu = desktop_matches("GNOME", NULL);
     g_autofree char *compact_dir = compact_menu ? g_build_filename(directory, "16", NULL) : NULL;
     const char *menu_names[MENU_ICON_COUNT] = {
         [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
@@ -856,8 +855,7 @@ static void load_icons(struct tray *tray, const char *directory)
         bool compact_icon = path != NULL;
         if (!path)
             path = icon_path(directory, svg);
-        if (!use_svg)
-            icon->png = render_menu_png(&renderer, path, compact_icon ? 32 : 44);
+        icon->png = render_menu_png(&renderer, path, compact_icon ? 32 : 44);
         if (!icon->png)
             icon->svg = g_steal_pointer(&path);
     }
