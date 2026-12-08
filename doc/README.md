@@ -1,4 +1,4 @@
-# Swatch 0.2.28
+# Swatch 0.2.29
 
 Руководство по установке, настройке и сборке Swatch.
 [История изменений](CHANGELOG.md)
@@ -69,7 +69,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./dist/swatch-site_0.2.28-1_amd64.deb
+sudo apt install ./dist/swatch-site_0.2.29-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
