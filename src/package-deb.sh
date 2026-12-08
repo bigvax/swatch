@@ -22,7 +22,7 @@ install -d -m 0755 "$tree/DEBIAN" "$tree/usr/bin" "$runtime" "$docs"
 # Common file list for the local installer and the system package.
 for path in "${swatch_files[@]}"; do
     case $path in
-        install-common.sh|uninstall.sh) ;;
+        install-common.sh|install.sh) ;;
         doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
         swatch|swatch-log|dart-sass/sass|dart-sass/src/dart)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;

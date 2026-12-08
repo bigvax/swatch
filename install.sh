@@ -2,14 +2,131 @@
 set -euo pipefail
 
 script=$(realpath -- "$0")
-package=${script%/*}
-source "$package/src/install-common.sh"
-setup_paths "${HOME:+$HOME/.local}" "$@"
+directory=${script%/*}
+default_prefix=${HOME:+$HOME/.local}
+installed=false
+if [[ -f $directory/.swatch-install ]]; then
+    source "$directory/install-common.sh"
+    mapfile -t marker < "$directory/.swatch-install"
+    [[ ${marker[0]-} == "$swatch_marker" && ${marker[1]-} == /* ]] ||
+        die "Повреждён файл установки: $directory/.swatch-install"
+    default_prefix=${marker[1]}
+    installed=true
+else
+    source "$directory/src/install-common.sh"
+fi
+
+action=''
+prefix_arg=''
+while (( $# )); do
+    case $1 in
+        -i|--install|-r|--remove|-p|--purge)
+            [[ -z $action ]] || die 'Укажи одно действие. См. --help.'
+            action=$1 ;;
+        --prefix)
+            [[ -z $prefix_arg && ${2-} == /* ]] ||
+                die 'Для --prefix укажи один абсолютный путь.'
+            prefix_arg=$2
+            shift ;;
+        -h|--help)
+            printf 'Использование\n  %s [ДЕЙСТВИЕ] [--prefix АБСОЛЮТНЫЙ_ПУТЬ]\n\n' "${0##*/}"
+            printf '%s\n' \
+                '  -i, --install  Установить или обновить Swatch (действие по умолчанию).' \
+                '  -r, --remove   Удалить программу, сохранив настройки и журналы.' \
+                '  -p, --purge    Удалить программу, список проектов и локальные журналы.' \
+                '  -h, --help     Показать справку.' \
+                '' \
+                'Конфиги swatch.json в проектах сохраняются при удалении.'
+            printf '\nПрефикс по умолчанию: %s\n' "$default_prefix"
+            exit 0 ;;
+        *) die "Неизвестный аргумент: $1. См. --help." ;;
+    esac
+    shift
+done
+selected_prefix=${prefix_arg:-$default_prefix}
+[[ $selected_prefix == /* ]] || die 'Не удалось определить префикс. Укажи --prefix.'
+prefix=$(realpath -m -- "$selected_prefix")
+lib_dir="$prefix/lib"
+bin_dir="$prefix/bin"
+runtime="$lib_dir/swatch"
+
+declare -A commands=([swatch]=swatch [swatch-install]=install.sh)
+
+remove_link() {
+    local name=$1 target=$2
+    if [[ -L $bin_dir/$name && $(readlink -- "$bin_dir/$name") == "$runtime/$target" ]]; then
+        rm -f -- "$bin_dir/$name"
+    fi
+}
+
+remove_installation() {
+    if [[ -d $lib_dir ]]; then
+        exec {lock_fd}<"$lib_dir"
+        flock -x "$lock_fd"
+    fi
+    check_runtime
+    local name path dir
+    for name in "${!commands[@]}"; do
+        remove_link "$name" "${commands[$name]}"
+    done
+    remove_link swatch-uninstall uninstall.sh
+
+    if [[ ! -d $runtime ]]; then
+        printf 'Swatch не установлен в %s\n' "$prefix"
+        return
+    fi
+    for path in "${swatch_files[@]}" "${swatch_legacy_files[@]}"; do
+        if [[ ! -d $runtime/$path || -L $runtime/$path ]]; then
+            rm -f -- "$runtime/$path"
+        fi
+    done
+    for dir in "${swatch_dirs[@]}"; do
+        rmdir -- "$runtime/$dir" 2>/dev/null || true
+    done
+    if [[ -z $(find "$runtime" -mindepth 1 -maxdepth 1 ! -name .swatch-install -print -quit) ]]; then
+        rm -f -- "$runtime/.swatch-install"
+        rmdir -- "$runtime"
+    else
+        printf 'Дополнительные файлы сохранены в %s\n' "$runtime"
+    fi
+    printf 'Swatch удалён из %s\n' "$prefix"
+}
+
+purge_data() {
+    local config_dir=$1 state_dir=$2 path
+    rm -f -- "$config_dir/projects.json"
+    for path in "$state_dir"/swatch-*.service.log; do
+        if [[ -f $path || -L $path ]]; then
+            rm -f -- "$path"
+        fi
+    done
+    rmdir --ignore-fail-on-non-empty -- "$config_dir" "$state_dir" 2>/dev/null || true
+    printf 'Пользовательский список проектов и локальные журналы Swatch удалены.\n'
+}
+
+case $action in
+    -r|--remove)
+        remove_installation
+        exit ;;
+    -p|--purge)
+        config_home=${XDG_CONFIG_HOME-}
+        state_home=${XDG_STATE_HOME-}
+        [[ $config_home == /* ]] || config_home=${HOME:+$HOME/.config}
+        [[ $state_home == /* ]] || state_home=${HOME:+$HOME/.local/state}
+        [[ $config_home == /* && $state_home == /* ]] ||
+            die 'Задай HOME или абсолютные XDG_CONFIG_HOME и XDG_STATE_HOME.'
+        remove_installation
+        purge_data "$config_home/swatch" "$state_home/swatch"
+        exit ;;
+esac
+
+[[ $installed == false ]] || die 'Для установки или обновления запусти install.sh из архива.'
+package=$directory
 
 package_file() {
     mode=644
     case $1 in
-        uninstall.sh) source_file="$package/$1"; mode=755 ;;
+        install.sh) source_file="$package/$1"; mode=755 ;;
         install-common.sh) source_file="$package/src/$1" ;;
         doc/*) source_file="$package/$1" ;;
         swatch|swatch-log|dart-sass/sass|dart-sass/src/dart)
@@ -29,8 +146,9 @@ mkdir -p -- "$lib_dir" "$bin_dir"
 exec {lock_fd}<"$lib_dir"
 flock -x "$lock_fd"
 check_runtime
-check_link swatch swatch
-check_link swatch-uninstall uninstall.sh
+for name in "${!commands[@]}"; do
+    check_link "$name" "${commands[$name]}"
+done
 
 stage=$(mktemp -d -- "$lib_dir/.swatch-stage.XXXXXXXX")
 backup=''
@@ -44,11 +162,7 @@ cleanup() {
     if [[ $committed == false ]]; then
         local name
         for name in "${linked[@]}"; do
-            target=swatch
-            [[ $name != swatch-uninstall ]] || target=uninstall.sh
-            if [[ -L $bin_dir/$name && $(readlink -- "$bin_dir/$name") == "$runtime/$target" ]]; then
-                rm -f -- "$bin_dir/$name"
-            fi
+            remove_link "$name" "${commands[$name]}"
         done
         if [[ $publish_attempted == true && ! -e $stage/runtime ]] &&
             ! mv -T -- "$runtime" "$stage/runtime"; then
@@ -78,7 +192,7 @@ mkdir -- "$stage/runtime"
 if [[ -d $runtime ]]; then
     cp -a -- "$runtime/." "$stage/runtime/"
 fi
-for path in "${swatch_legacy_icons[@]}"; do
+for path in "${swatch_legacy_files[@]}"; do
     if [[ ! -d $stage/runtime/$path || -L $stage/runtime/$path ]]; then
         rm -f -- "$stage/runtime/$path"
     fi
@@ -97,17 +211,16 @@ if [[ -d $runtime ]]; then
 fi
 publish_attempted=true
 mv -T -- "$stage/runtime" "$runtime"
-for name in swatch swatch-uninstall; do
+for name in "${!commands[@]}"; do
     if [[ ! -L $bin_dir/$name ]]; then
-        target=swatch
-        [[ $name != swatch-uninstall ]] || target=uninstall.sh
         linked+=("$name")
-        ln -s -- "$runtime/$target" "$bin_dir/$name"
+        ln -s -- "$runtime/${commands[$name]}" "$bin_dir/$name"
     fi
 done
 committed=true
+remove_link swatch-uninstall uninstall.sh
 
-printf 'Swatch установлен: %s\nУдаление: %s\n' "$bin_dir/swatch" "$bin_dir/swatch-uninstall"
+printf 'Swatch установлен: %s\nУправление установкой: %s\n' "$bin_dir/swatch" "$bin_dir/swatch-install"
 case :${PATH-}: in
     *":$bin_dir:"*) ;;
     *) printf 'Каталог %s отсутствует в PATH. Можно запустить Swatch по полному пути.\n' "$bin_dir" ;;
