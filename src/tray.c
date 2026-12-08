@@ -152,7 +152,21 @@ struct desktop_launch {
     enum desktop_action action;
 };
 
-static bool plasma_session(void);
+static bool desktop_matches(const char *name, const char *alternate)
+{
+    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    if (!desktop)
+        return false;
+
+    g_auto(GStrv) desktops = g_strsplit(desktop, ":", -1);
+    for (size_t i = 0; desktops[i]; i++) {
+        if (g_ascii_strcasecmp(desktops[i], name) == 0 ||
+            (alternate && g_ascii_strcasecmp(desktops[i], alternate) == 0))
+            return true;
+    }
+    return false;
+}
+
 static void open_history_terminal(struct tray *tray);
 
 static void desktop_failed(struct tray *tray, enum desktop_action action)
@@ -241,9 +255,14 @@ static void open_site(struct tray *tray)
 static void open_settings(struct tray *tray)
 {
     const char *const editors[] = {
+        "featherpad",
         "kate", "kwrite", "gnome-text-editor", "gedit", "mousepad", "xed", "pluma", "leafpad", "xedit",
     };
-    size_t first = plasma_session() ? 0 : 2;
+    size_t first = 3;
+    if (desktop_matches("LXQt", NULL))
+        first = 0;
+    else if (desktop_matches("KDE", "Plasma"))
+        first = 1;
     for (size_t i = 0; i < G_N_ELEMENTS(editors); i++) {
         g_autofree char *editor = g_find_program_in_path(editors[(first + i) % G_N_ELEMENTS(editors)]);
         if (editor) {
@@ -276,6 +295,7 @@ static void open_history_terminal(struct tray *tray)
     static const struct {
         const char *name, *option, *separator;
     } terminals[] = {
+        {"qterminal", "-e", NULL},
         {"xdg-terminal-exec", "--", NULL},
         {"ptyxis", "--new-window", "--"},
         {"gnome-terminal", "--", NULL},
@@ -284,7 +304,9 @@ static void open_history_terminal(struct tray *tray)
         {"xfce4-terminal", "-x", NULL},
         {"x-terminal-emulator", "-e", NULL},
     };
-    for (size_t i = 0; i < G_N_ELEMENTS(terminals); i++) {
+    const size_t first = desktop_matches("LXQt", NULL) ? 0 : 1;
+    for (size_t offset = 0; offset < G_N_ELEMENTS(terminals); offset++) {
+        size_t i = (first + offset) % G_N_ELEMENTS(terminals);
         g_autofree char *terminal = g_find_program_in_path(terminals[i].name);
         if (!terminal)
             continue;
@@ -786,19 +808,6 @@ static GBytes *render_tray_pixmaps(const struct icon_renderer *renderer, const c
     return g_byte_array_free_to_bytes(g_steal_pointer(&output));
 }
 
-static bool plasma_session(void)
-{
-    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
-    if (!desktop)
-        return false;
-
-    g_auto(GStrv) desktops = g_strsplit(desktop, ":", -1);
-    for (size_t i = 0; desktops[i]; i++)
-        if (g_ascii_strcasecmp(desktops[i], "KDE") == 0 || g_ascii_strcasecmp(desktops[i], "Plasma") == 0)
-            return true;
-    return false;
-}
-
 static char *icon_path(const char *directory, const char *filename)
 {
     g_autofree char *path = g_build_filename(directory, filename, NULL);
@@ -831,7 +840,7 @@ static void load_icons(struct tray *tray, const char *directory)
     tray->error_icon = icon_uri(directory, "data-error.svg");
 
     // Plasma loads SVG directly. DBusMenu consumers can also receive PNG bytes.
-    bool use_svg = plasma_session();
+    bool use_svg = desktop_matches("KDE", "Plasma");
     const char *menu_names[MENU_ICON_COUNT] = {
         [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
         [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log", [QUIT] = "exit",
