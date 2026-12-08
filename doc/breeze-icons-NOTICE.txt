@@ -1,0 +1,5 @@
+The supplied menu and notification artwork comes from the supplied Breeze icon set.
+Copyright 2014 Uri Herrera <uri_herrera@nitrux.in> and KDE contributors.
+Upstream: https://invent.kde.org/frameworks/breeze-icons
+Licensed under the GNU Lesser General Public License, version 3 or later.
+See LGPL-3.0.txt and GPL-3.0.txt. SVG sources are included in src/icons/.

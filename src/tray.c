@@ -1,0 +1,951 @@
+#define _GNU_SOURCE
+#include "tray.h"
+
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <gio/gio.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#define ITEM_PATH "/StatusNotifierItem"
+#define ITEM_IFACE "org.kde.StatusNotifierItem"
+#define MENU_PATH "/Menu"
+#define MENU_IFACE "com.canonical.dbusmenu"
+#define WATCHER "org.kde.StatusNotifierWatcher"
+#define WATCHER_PATH "/StatusNotifierWatcher"
+#define NOTIFICATIONS "org.freedesktop.Notifications"
+#define NOTIFICATIONS_PATH "/org/freedesktop/Notifications"
+#define TRAY_ICON "applications-development"
+#define DESKTOP_TIMEOUT 1000
+#define STOP_ICON "media-playback-stopped"
+#define PLAY_ICON "media-playback-playing"
+#define URL_ICON "internet-web-browser-symbolic"
+#define PROP(name, type) "<property name='" name "' type='" type "' access='read'/>"
+#define IN(type) "<arg type='" type "' direction='in'/>"
+#define OUT(type) "<arg type='" type "' direction='out'/>"
+#define METHOD(name, args) "<method name='" name "'>" args "</method>"
+#define SIGNAL(name, args) "<signal name='" name "'>" args "</signal>"
+
+static const char interfaces[] = "<node><interface name='" ITEM_IFACE "'>"
+    PROP("Category", "s") PROP("Id", "s") PROP("Title", "s") PROP("Status", "s") PROP("WindowId", "i")
+    PROP("IconName", "s") PROP("IconThemePath", "s") PROP("IconPixmap", "a(iiay)")
+    PROP("OverlayIconName", "s") PROP("OverlayIconPixmap", "a(iiay)")
+    PROP("AttentionIconName", "s") PROP("AttentionIconPixmap", "a(iiay)") PROP("AttentionMovieName", "s")
+    PROP("ToolTip", "(sa(iiay)ss)") PROP("Menu", "o") PROP("ItemIsMenu", "b")
+    METHOD("Activate", IN("i") IN("i")) METHOD("SecondaryActivate", IN("i") IN("i"))
+    METHOD("ContextMenu", IN("i") IN("i")) METHOD("Scroll", IN("i") IN("s"))
+    SIGNAL("NewIcon", "") SIGNAL("NewOverlayIcon", "") SIGNAL("NewToolTip", "")
+    "</interface><interface name='" MENU_IFACE "'>"
+    PROP("Version", "u") PROP("TextDirection", "s") PROP("Status", "s") PROP("IconThemePath", "as")
+    METHOD("GetLayout", IN("i") IN("i") IN("as") OUT("u") OUT("(ia{sv}av)"))
+    METHOD("GetGroupProperties", IN("ai") IN("as") OUT("a(ia{sv})"))
+    METHOD("GetProperty", IN("i") IN("s") OUT("v"))
+    METHOD("Event", IN("i") IN("s") IN("v") IN("u"))
+    METHOD("EventGroup", IN("a(isvu)") OUT("ai"))
+    METHOD("AboutToShow", IN("i") OUT("b"))
+    METHOD("AboutToShowGroup", IN("ai") OUT("ai") OUT("ai"))
+    SIGNAL("LayoutUpdated", "<arg type='u'/><arg type='i'/>")
+    "</interface></node>";
+
+enum { ROOT, TOGGLE, RESTART, BROWSER, SETTINGS, HISTORY, SEPARATOR, QUIT, MENU_COUNT, PLAY_MENU_ICON = MENU_COUNT, MENU_ICON_COUNT };
+enum { RUNNING = 1, PROXY_READY = 2, INITIALIZED = 4 };
+enum { PAUSED_ICON, ACTIVE_ICON, STATE_ICON_COUNT };
+static const guint tray_icon_sizes[] = {16, 22, 24, 32};
+
+struct menu_icon {
+    GBytes *png;
+    char *svg;
+};
+
+struct tray {
+    GMainContext *context;
+    GMainLoop *loop;
+    GDBusConnection *bus;
+    pthread_t worker;
+    int actions[2];
+    atomic_uint requested_state;
+    unsigned state, revision;
+    char *name, *description, *url, *config, *journal_unit, *history_path;
+    GBytes *pixmaps[STATE_ICON_COUNT];
+    struct menu_icon menu_icons[MENU_ICON_COUNT];
+    char *app_icons[STATE_ICON_COUNT], *info_icon, *error_icon, *notification_owner, *watcher_owner;
+
+    guint notification_id;
+    bool watcher_checked, tray_visible;
+};
+
+static bool running(const struct tray *tray)
+{
+    return (tray->state & RUNNING) != 0;
+}
+
+static GVariant *icon_data(GBytes *pixels)
+{
+    // StatusNotifierItem expects four bytes per pixel in network order: A, R, G, B.
+    GVariantBuilder icons;
+    g_variant_builder_init(&icons, G_VARIANT_TYPE("a(iiay)"));
+    if (pixels) {
+        size_t offset = 0;
+        for (size_t i = 0; i < G_N_ELEMENTS(tray_icon_sizes); i++) {
+            guint width = tray_icon_sizes[i];
+            size_t length = width * width * 4;
+            g_autoptr(GBytes) slice = g_bytes_new_from_bytes(pixels, offset, length);
+            g_variant_builder_add(&icons, "(ii@ay)", width, width,
+                                  g_variant_new_from_bytes(G_VARIANT_TYPE("ay"), slice, TRUE));
+            offset += length;
+        }
+    }
+    return g_variant_builder_end(&icons);
+}
+
+static const char *status_text(const struct tray *tray)
+{
+    return running(tray) ? "Наблюдение запущено" : "Наблюдение остановлено";
+}
+
+static GVariant *item_property(GDBusConnection *connection, const char *sender, const char *path,
+                               const char *interface, const char *name, GError **error, gpointer data)
+{
+    (void)connection;
+    (void)sender;
+    (void)path;
+    (void)interface;
+    (void)error;
+    struct tray *tray = data;
+    GBytes *pixels = tray->pixmaps[running(tray)];
+    const char *icon = pixels ? "" : (tray->app_icons[running(tray)] ?: TRAY_ICON);
+    if (g_str_equal(name, "IconName"))
+        return g_variant_new_string(icon);
+    if (g_str_equal(name, "OverlayIconName"))
+        return g_variant_new_string(!running(tray) && !pixels && !tray->app_icons[PAUSED_ICON] ? STOP_ICON : "");
+    if (g_str_equal(name, "ToolTip"))
+        return g_variant_new("(s@a(iiay)ss)", icon, icon_data(pixels), tray->description, status_text(tray));
+    if (g_str_equal(name, "Category"))
+        return g_variant_new_string("ApplicationStatus");
+    if (g_str_equal(name, "Id") || g_str_equal(name, "Title"))
+        return g_variant_new_string(g_str_equal(name, "Id") ? tray->name : tray->description);
+    if (g_str_equal(name, "Status"))
+        return g_variant_new_string("Active");
+    if (g_str_equal(name, "WindowId"))
+        return g_variant_new_int32(0);
+    if (g_str_equal(name, "Menu"))
+        return g_variant_new_object_path(MENU_PATH);
+    if (g_str_equal(name, "ItemIsMenu"))
+        return g_variant_new_boolean(false);
+    if (g_str_equal(name, "IconPixmap"))
+        return icon_data(pixels);
+    if (g_str_has_suffix(name, "Pixmap"))
+        return icon_data(NULL);
+    return g_variant_new_string("");
+}
+
+enum desktop_action { OPEN_BROWSER, OPEN_SETTINGS, OPEN_VIEWER, OPEN_TERMINAL };
+
+struct desktop_launch {
+    struct tray *tray;
+    enum desktop_action action;
+};
+
+static bool plasma_session(void);
+static void open_history_terminal(struct tray *tray);
+
+static void desktop_failed(struct tray *tray, enum desktop_action action)
+{
+    if (action == OPEN_VIEWER) {
+        open_history_terminal(tray);
+        return;
+    }
+    const char *messages[] = {
+        [OPEN_BROWSER] = "Не удалось открыть сайт.",
+        [OPEN_SETTINGS] = "Не удалось открыть настройки в редакторе.",
+        [OPEN_TERMINAL] = "Не удалось открыть журнал. Используй команду swatch --logs.",
+    };
+    const char *message = messages[action];
+    fprintf(stderr, "Swatch: %s\n", message);
+    if (tray->notification_owner) {
+        const char *icon = tray->error_icon ?: "dialog-error";
+        g_dbus_connection_call(tray->bus, tray->notification_owner, NOTIFICATIONS_PATH, NOTIFICATIONS, "Notify",
+            g_variant_new("(susss@as@a{sv}i)", "Swatch", 0u, icon, tray->description, message,
+                          g_variant_new_strv(NULL, 0),
+                          g_variant_new_array(G_VARIANT_TYPE("{sv}"), NULL, 0), -1),
+            NULL, G_DBUS_CALL_FLAGS_NONE, DESKTOP_TIMEOUT, NULL, NULL, NULL);
+    }
+}
+
+static void desktop_child_done(GPid pid, gint status, gpointer data)
+{
+    struct desktop_launch *launch = data;
+    g_spawn_close_pid(pid);
+    g_autoptr(GError) error = NULL;
+    if (!g_spawn_check_wait_status(status, &error)) {
+        fprintf(stderr, "Swatch: %s\n", error->message);
+        desktop_failed(launch->tray, launch->action);
+    }
+}
+
+static int desktop_stderr(const char *path)
+{
+    int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0)
+        return -1;
+    struct stat info;
+    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode))
+        return fd;
+    close(fd);
+    return -1;
+}
+
+static void launch_application(struct tray *tray, char **args, enum desktop_action action)
+{
+    g_autoptr(GError) error = NULL;
+    GPid pid;
+    GSpawnFlags flags = G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD;
+    // A desktop window may outlive Swatch. Do not give it the write end of the history pipe.
+    int error_fd = -1;
+    if (tray->history_path) {
+        error_fd = desktop_stderr(tray->history_path);
+        if (error_fd < 0) {
+            fprintf(stderr, "Swatch: не удалось открыть журнал для ошибок приложения: %s\n", tray->history_path);
+            flags |= G_SPAWN_STDERR_TO_DEV_NULL;
+        }
+    }
+    gboolean spawned = g_spawn_async_with_fds(NULL, args, NULL, flags, NULL, NULL, &pid,
+                                               -1, -1, error_fd, &error);
+    if (error_fd >= 0)
+        close(error_fd);
+    if (!spawned) {
+        fprintf(stderr, "Swatch: %s\n", error->message);
+        desktop_failed(tray, action);
+        return;
+    }
+    struct desktop_launch *launch = g_new(struct desktop_launch, 1);
+    *launch = (struct desktop_launch){tray, action};
+    GSource *source = g_child_watch_source_new(pid);
+    g_source_set_callback(source, G_SOURCE_FUNC(desktop_child_done), launch, g_free);
+    g_source_attach(source, tray->context);
+    g_source_unref(source);
+}
+
+static void open_site(struct tray *tray)
+{
+    char *args[] = {"xdg-open", tray->url, NULL};
+    launch_application(tray, args, OPEN_BROWSER);
+}
+
+static void open_settings(struct tray *tray)
+{
+    const char *const editors[] = {
+        "kate", "kwrite", "gnome-text-editor", "gedit", "mousepad", "xed", "pluma", "leafpad", "xedit",
+    };
+    size_t first = plasma_session() ? 0 : 2;
+    for (size_t i = 0; i < G_N_ELEMENTS(editors); i++) {
+        g_autofree char *editor = g_find_program_in_path(editors[(first + i) % G_N_ELEMENTS(editors)]);
+        if (editor) {
+            char *args[] = {editor, tray->config, NULL};
+            launch_application(tray, args, OPEN_SETTINGS);
+            return;
+        }
+    }
+    fprintf(stderr, "Swatch: текстовый редактор не найден в PATH. Файл: %s\n", tray->config);
+    desktop_failed(tray, OPEN_SETTINGS);
+}
+
+// A scope keeps the window open independently of the service it is observing.
+static void launch_history_command(struct tray *tray, char **command, enum desktop_action action)
+{
+    if (!tray->journal_unit) {
+        launch_application(tray, command, action);
+        return;
+    }
+
+    char *args[32] = {"systemd-run", "--user", "--scope", "--quiet", "--collect", "--expand-environment=no", "--"};
+    size_t count = g_strv_length(args);
+    for (size_t i = 0; command[i]; i++)
+        args[count++] = command[i];
+    launch_application(tray, args, action);
+}
+
+static void open_history_terminal(struct tray *tray)
+{
+    static const struct {
+        const char *name, *option, *separator;
+    } terminals[] = {
+        {"xdg-terminal-exec", "--", NULL},
+        {"ptyxis", "--new-window", "--"},
+        {"gnome-terminal", "--", NULL},
+        {"kgx", "--", NULL},
+        {"konsole", "-e", NULL},
+        {"xfce4-terminal", "-x", NULL},
+        {"x-terminal-emulator", "-e", NULL},
+    };
+    for (size_t i = 0; i < G_N_ELEMENTS(terminals); i++) {
+        g_autofree char *terminal = g_find_program_in_path(terminals[i].name);
+        if (!terminal)
+            continue;
+        char *args[16] = {terminal, (char *)terminals[i].option};
+        size_t count = 2;
+        if (terminals[i].separator)
+            args[count++] = (char *)terminals[i].separator;
+        if (tray->journal_unit) {
+            char *journal[] = {"journalctl", "--user", "--unit", tray->journal_unit,
+                               "--lines=100", "--follow", "--no-pager", NULL};
+            memcpy(args + count, journal, sizeof journal);
+        } else {
+            char *tail[] = {"tail", "-n", "100", "-F", "--", tray->history_path, NULL};
+            memcpy(args + count, tail, sizeof tail);
+        }
+        launch_history_command(tray, args, OPEN_TERMINAL);
+        return;
+    }
+    fprintf(stderr, "Swatch: терминал не найден в PATH.\n");
+    desktop_failed(tray, OPEN_TERMINAL);
+}
+
+static void open_history(struct tray *tray)
+{
+    g_autofree char *executable = g_file_read_link("/proc/self/exe", NULL);
+    g_autofree char *directory = executable ? g_path_get_dirname(executable) : NULL;
+    g_autofree char *viewer = directory ? g_build_filename(directory, "swatch-log", NULL) : NULL;
+    if (!viewer || !g_file_test(viewer, G_FILE_TEST_IS_EXECUTABLE)) {
+        open_history_terminal(tray);
+        return;
+    }
+
+    char *args[] = {viewer, "--project", tray->description, tray->journal_unit ? "--unit" : "--file",
+                    tray->journal_unit ?: tray->history_path, NULL};
+    launch_history_command(tray, args, OPEN_VIEWER);
+}
+
+static void item_call(GDBusConnection *connection, const char *sender, const char *path,
+                      const char *interface, const char *method, GVariant *parameters,
+                      GDBusMethodInvocation *reply, gpointer data)
+{
+    (void)connection;
+    (void)sender;
+    (void)path;
+    (void)interface;
+    (void)parameters;
+    struct tray *tray = data;
+    if (g_str_equal(method, "Activate") && (tray->state & PROXY_READY))
+        open_site(tray);
+    g_dbus_method_invocation_return_value(reply, NULL);
+}
+
+static GVariant *menu_property(GDBusConnection *connection, const char *sender, const char *path,
+                               const char *interface, const char *name, GError **error, gpointer data)
+{
+    (void)connection;
+    (void)sender;
+    (void)path;
+    (void)interface;
+    (void)error;
+    (void)data;
+    if (g_str_equal(name, "Version"))
+        return g_variant_new_uint32(4);
+    if (g_str_equal(name, "IconThemePath"))
+        return g_variant_new_strv(NULL, 0);
+    return g_variant_new_string(g_str_equal(name, "Status") ? "normal" : "ltr");
+}
+
+static bool menu_enabled(const struct tray *tray, int id)
+{
+    if (id == RESTART)
+        return running(tray);
+    if (id == BROWSER)
+        return (tray->state & PROXY_READY) != 0;
+    if (id == HISTORY)
+        return tray->journal_unit || tray->history_path;
+    return true;
+}
+
+static GVariant *entry_property(const struct tray *tray, int id, const char *name)
+{
+    if (id == ROOT)
+        return g_str_equal(name, "children-display") ? g_variant_new_string("submenu") : NULL;
+    if (id == SEPARATOR)
+        return g_str_equal(name, "type") ? g_variant_new_string("separator") : NULL;
+    const char *labels[MENU_COUNT] = {
+        [TOGGLE] = running(tray) ? "Остановить" : "Запустить", [RESTART] = "Перезапустить",
+        [BROWSER] = "Открыть сайт", [SETTINGS] = "Настройки", [HISTORY] = "Журнал проекта", [QUIT] = "Выход"
+    };
+    static const char *const theme_icons[MENU_ICON_COUNT] = {
+        [TOGGLE] = STOP_ICON, [PLAY_MENU_ICON] = PLAY_ICON, [RESTART] = "view-refresh",
+        [BROWSER] = URL_ICON, [SETTINGS] = "configure", [HISTORY] = "view-list-text", [QUIT] = "application-exit"
+    };
+    if (id < 0 || id >= MENU_COUNT || !labels[id])
+        return NULL;
+    if (g_str_equal(name, "label"))
+        return g_variant_new_string(labels[id]);
+    int index = id == TOGGLE && !running(tray) ? PLAY_MENU_ICON : id;
+    const struct menu_icon *icon = &tray->menu_icons[index];
+    if (g_str_equal(name, "icon-name"))
+        return g_variant_new_string(icon->svg ?: (icon->png ? "" : theme_icons[index]));
+    if (g_str_equal(name, "icon-data") && !icon->svg && icon->png)
+        return g_variant_new_from_bytes(G_VARIANT_TYPE("ay"), icon->png, TRUE);
+    if (g_str_equal(name, "enabled"))
+        return g_variant_new_boolean(menu_enabled(tray, id));
+    return NULL;
+}
+
+static GVariant *entry_properties(const struct tray *tray, int id, GVariant *requested)
+{
+    GVariantBuilder properties;
+    g_variant_builder_init(&properties, G_VARIANT_TYPE_VARDICT);
+    const char *names[] = {"children-display", "type", "label", "icon-name", "icon-data", "enabled"};
+    for (size_t i = 0; i < G_N_ELEMENTS(names); i++) {
+        bool included = g_variant_n_children(requested) == 0;
+        GVariantIter it;
+        const char *name;
+        g_variant_iter_init(&it, requested);
+        while (!included && g_variant_iter_next(&it, "&s", &name))
+            included = g_str_equal(name, names[i]);
+        GVariant *value = included ? entry_property(tray, id, names[i]) : NULL;
+        if (value)
+            g_variant_builder_add(&properties, "{sv}", names[i], value);
+    }
+    return g_variant_builder_end(&properties);
+}
+
+static GVariant *layout(const struct tray *tray, int id, int depth, GVariant *names)
+{
+    GVariantBuilder children;
+    g_variant_builder_init(&children, G_VARIANT_TYPE("av"));
+    for (int child = 1; id == ROOT && depth != 0 && child < MENU_COUNT; child++)
+        g_variant_builder_add(&children, "v", layout(tray, child, 0, names));
+    return g_variant_new("(i@a{sv}av)", id, entry_properties(tray, id, names), &children);
+}
+
+static bool activate(struct tray *tray, gint id, const char *event)
+{
+    if (id < ROOT || id >= MENU_COUNT)
+        return false;
+    if (!g_str_equal(event, "clicked") || !menu_enabled(tray, id))
+        return true;
+    if (id == BROWSER)
+        open_site(tray);
+    else if (id == SETTINGS)
+        open_settings(tray);
+    else if (id == HISTORY)
+        open_history(tray);
+    else {
+        unsigned char action = TRAY_NONE;
+        if (id == TOGGLE)
+            action = running(tray) ? TRAY_STOP : TRAY_START;
+        else if (id == RESTART)
+            action = TRAY_RESTART;
+        else if (id == QUIT)
+            action = TRAY_EXIT;
+        if (action != TRAY_NONE) {
+            ssize_t result;
+            do {
+                result = write(tray->actions[1], &action, sizeof action);
+            } while (result < 0 && errno == EINTR);
+        }
+    }
+    return true;
+}
+
+static void menu_call(GDBusConnection *connection, const char *sender, const char *path,
+                      const char *interface, const char *method, GVariant *parameters,
+                      GDBusMethodInvocation *reply, gpointer data)
+{
+    (void)connection;
+    (void)sender;
+    (void)path;
+    (void)interface;
+    struct tray *tray = data;
+    GVariant *result = NULL;
+    if (g_str_equal(method, "GetLayout")) {
+        gint id, depth;
+        GVariant *names;
+        g_variant_get(parameters, "(ii@as)", &id, &depth, &names);
+        result = g_variant_new("(u@(ia{sv}av))", tray->revision, layout(tray, id, depth, names));
+        g_variant_unref(names);
+    } else if (g_str_equal(method, "GetGroupProperties")) {
+        GVariant *ids, *names;
+        g_variant_get(parameters, "(@ai@as)", &ids, &names);
+        GVariantBuilder entries;
+        g_variant_builder_init(&entries, G_VARIANT_TYPE("a(ia{sv})"));
+        if (g_variant_n_children(ids) == 0) {
+            for (int id = ROOT; id < MENU_COUNT; id++)
+                g_variant_builder_add(&entries, "(i@a{sv})", id, entry_properties(tray, id, names));
+        } else {
+            GVariantIter it;
+            gint id;
+            g_variant_iter_init(&it, ids);
+            while (g_variant_iter_next(&it, "i", &id))
+                if (id >= ROOT && id < MENU_COUNT)
+                    g_variant_builder_add(&entries, "(i@a{sv})", id, entry_properties(tray, id, names));
+        }
+        result = g_variant_new("(a(ia{sv}))", &entries);
+        g_variant_unref(ids);
+        g_variant_unref(names);
+    } else if (g_str_equal(method, "GetProperty")) {
+        gint id;
+        const char *name;
+        g_variant_get(parameters, "(i&s)", &id, &name);
+        GVariant *value = entry_property(tray, id, name);
+        if (!value) {
+            g_dbus_method_invocation_return_dbus_error(reply, MENU_IFACE ".UnknownProperty", name);
+            return;
+        }
+        result = g_variant_new("(v)", value);
+    } else if (g_str_equal(method, "Event")) {
+        gint id;
+        guint32 timestamp;
+        const char *event;
+        GVariant *extra;
+        g_variant_get(parameters, "(i&s@vu)", &id, &event, &extra, &timestamp);
+        activate(tray, id, event);
+        g_variant_unref(extra);
+    } else if (g_str_equal(method, "EventGroup")) {
+        GVariantIter *events;
+        GVariantBuilder invalid;
+        gint id;
+        guint32 timestamp;
+        const char *event;
+        GVariant *extra;
+        g_variant_builder_init(&invalid, G_VARIANT_TYPE("ai"));
+        g_variant_get(parameters, "(a(isvu))", &events);
+        while (g_variant_iter_next(events, "(i&s@vu)", &id, &event, &extra, &timestamp)) {
+            if (!activate(tray, id, event))
+                g_variant_builder_add(&invalid, "i", id);
+            g_variant_unref(extra);
+        }
+        g_variant_iter_free(events);
+        result = g_variant_new("(ai)", &invalid);
+    } else if (g_str_equal(method, "AboutToShow")) {
+        result = g_variant_new("(b)", false);
+    } else if (g_str_equal(method, "AboutToShowGroup")) {
+        GVariant *empty = g_variant_new_array(G_VARIANT_TYPE_INT32, NULL, 0);
+        result = g_variant_new("(@ai@ai)", g_variant_ref(empty), empty);
+    }
+    g_dbus_method_invocation_return_value(reply, result);
+}
+
+static void close_status(struct tray *tray)
+{
+    if (!tray->notification_id)
+        return;
+    // Wait for the desktop to receive the close before disconnecting on exit.
+    g_autoptr(GVariant) result = g_dbus_connection_call_sync(tray->bus, tray->notification_owner,
+        NOTIFICATIONS_PATH, NOTIFICATIONS, "CloseNotification",
+        g_variant_new("(u)", tray->notification_id), G_VARIANT_TYPE_UNIT,
+        G_DBUS_CALL_FLAGS_NONE, DESKTOP_TIMEOUT, NULL, NULL);
+    tray->notification_id = 0;
+}
+
+static void update_status(struct tray *tray)
+{
+    if (tray->tray_visible) {
+        close_status(tray);
+        return;
+    }
+    if (!tray->watcher_checked || !tray->notification_owner || !(tray->state & INITIALIZED))
+        return;
+
+    GVariantBuilder hints;
+    g_variant_builder_init(&hints, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&hints, "{sv}", "resident", g_variant_new_boolean(TRUE));
+    const char *icon = tray->info_icon ?: "dialog-information";
+    g_autoptr(GVariant) result = g_dbus_connection_call_sync(tray->bus, tray->notification_owner,
+        NOTIFICATIONS_PATH, NOTIFICATIONS, "Notify",
+        g_variant_new("(susss@as@a{sv}i)", "Swatch", tray->notification_id, icon,
+                      tray->description, status_text(tray), g_variant_new_strv(NULL, 0),
+                      g_variant_builder_end(&hints), 0),
+        G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, DESKTOP_TIMEOUT, NULL, NULL);
+    if (result)
+        g_variant_get(result, "(u)", &tray->notification_id);
+}
+
+static bool watcher_has_host(struct tray *tray)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(tray->bus, tray->watcher_owner, WATCHER_PATH,
+        "org.freedesktop.DBus.Properties", "Get",
+        g_variant_new("(ss)", WATCHER, "IsStatusNotifierHostRegistered"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, DESKTOP_TIMEOUT, NULL, &error);
+    // Some compatible watchers implement registration without exporting this property.
+    if (!reply)
+        return g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_PROPERTY) ||
+               g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_UNKNOWN_METHOD) ||
+               g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS);
+    g_autoptr(GVariant) value = NULL;
+    g_variant_get(reply, "(v)", &value);
+    return g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(value);
+}
+
+static void watcher_available(GDBusConnection *bus, const char *name, const char *owner, gpointer data)
+{
+    (void)name;
+    struct tray *tray = data;
+    g_free(tray->watcher_owner);
+    tray->watcher_owner = g_strdup(owner);
+    tray->watcher_checked = true;
+    tray->tray_visible = watcher_has_host(tray);
+    // Registration is asynchronous because the desktop can read our item during the call.
+    g_dbus_connection_call(bus, owner, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem",
+                           g_variant_new("(s)", g_dbus_connection_get_unique_name(bus)), NULL,
+                           G_DBUS_CALL_FLAGS_NONE, DESKTOP_TIMEOUT, NULL, NULL, NULL);
+    update_status(tray);
+}
+
+static void watcher_gone(GDBusConnection *bus, const char *name, gpointer data)
+{
+    (void)bus;
+    (void)name;
+    struct tray *tray = data;
+    g_clear_pointer(&tray->watcher_owner, g_free);
+    tray->watcher_checked = true;
+    tray->tray_visible = false;
+    update_status(tray);
+}
+
+static void host_changed(GDBusConnection *bus, const char *sender, const char *path,
+                         const char *interface, const char *signal, GVariant *parameters, gpointer data)
+{
+    (void)bus;
+    (void)path;
+    (void)interface;
+    (void)parameters;
+    struct tray *tray = data;
+    if (g_strcmp0(sender, tray->watcher_owner) != 0 ||
+        (!g_str_equal(signal, "StatusNotifierHostRegistered") &&
+         !g_str_equal(signal, "StatusNotifierHostUnregistered") &&
+         !g_str_equal(signal, "PropertiesChanged")))
+        return;
+    bool visible = watcher_has_host(tray);
+    if (visible != tray->tray_visible) {
+        tray->tray_visible = visible;
+        update_status(tray);
+    }
+}
+
+static void notifications_available(GDBusConnection *bus, const char *name, const char *owner, gpointer data)
+{
+    (void)bus;
+    (void)name;
+    struct tray *tray = data;
+    g_free(tray->notification_owner);
+    tray->notification_owner = g_strdup(owner);
+    tray->notification_id = 0;
+    update_status(tray);
+}
+
+static void notifications_gone(GDBusConnection *bus, const char *name, gpointer data)
+{
+    (void)bus;
+    (void)name;
+    struct tray *tray = data;
+    g_clear_pointer(&tray->notification_owner, g_free);
+    tray->notification_id = 0;
+}
+
+static void *serve_tray(void *data)
+{
+    static const GDBusInterfaceVTable item = {.method_call = item_call, .get_property = item_property};
+    static const GDBusInterfaceVTable menu = {.method_call = menu_call, .get_property = menu_property};
+    struct tray *tray = data;
+    g_main_context_push_thread_default(tray->context);
+    GError *error = NULL;
+    GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(interfaces, &error);
+    gchar *address = node ? g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, &error) : NULL;
+    if (address)
+        tray->bus = g_dbus_connection_new_for_address_sync(address,
+            G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+            NULL, NULL, &error);
+    g_free(address);
+    guint item_id = tray->bus ? g_dbus_connection_register_object(tray->bus, ITEM_PATH,
+                            node->interfaces[0], &item, tray, NULL, &error) : 0;
+    guint menu_id = item_id ? g_dbus_connection_register_object(tray->bus, MENU_PATH,
+                            node->interfaces[1], &menu, tray, NULL, &error) : 0;
+    if (menu_id) {
+        guint host_events = g_dbus_connection_signal_subscribe(tray->bus, WATCHER, WATCHER, NULL,
+            WATCHER_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE, host_changed, tray, NULL);
+        guint properties = g_dbus_connection_signal_subscribe(tray->bus, WATCHER,
+            "org.freedesktop.DBus.Properties", "PropertiesChanged", WATCHER_PATH, WATCHER,
+            G_DBUS_SIGNAL_FLAGS_NONE, host_changed, tray, NULL);
+        guint watcher = g_bus_watch_name_on_connection(tray->bus, WATCHER, G_BUS_NAME_WATCHER_FLAGS_NONE,
+            watcher_available, watcher_gone, tray, NULL);
+        guint notifications = g_bus_watch_name_on_connection(tray->bus, NOTIFICATIONS,
+            G_BUS_NAME_WATCHER_FLAGS_AUTO_START, notifications_available, notifications_gone, tray, NULL);
+        g_main_loop_run(tray->loop);
+        close_status(tray);
+        g_bus_unwatch_name(notifications);
+        g_bus_unwatch_name(watcher);
+        g_dbus_connection_signal_unsubscribe(tray->bus, properties);
+        g_dbus_connection_signal_unsubscribe(tray->bus, host_events);
+        g_dbus_connection_unregister_object(tray->bus, menu_id);
+    }
+    if (item_id)
+        g_dbus_connection_unregister_object(tray->bus, item_id);
+    if (tray->bus) {
+        // Let the menu host receive the reply to its Quit event.
+        g_dbus_connection_flush_sync(tray->bus, NULL, NULL);
+        g_dbus_connection_close_sync(tray->bus, NULL, NULL);
+        g_clear_object(&tray->bus);
+    }
+    if (node)
+        g_dbus_node_info_unref(node);
+    if (error) {
+        fprintf(stderr, "Значок Swatch недоступен: %s\n", error->message);
+        g_error_free(error);
+    }
+    g_main_context_pop_thread_default(tray->context);
+    return NULL;
+}
+
+static gboolean update_item(gpointer data)
+{
+    struct tray *tray = data;
+    unsigned state = atomic_load(&tray->requested_state);
+    if (tray->state == state)
+        return G_SOURCE_REMOVE;
+    bool change_state = ((tray->state ^ state) & (INITIALIZED | RUNNING)) != 0;
+    tray->state = state;
+    if (tray->bus) {
+        if (change_state) {
+            g_dbus_connection_emit_signal(tray->bus, NULL, ITEM_PATH, ITEM_IFACE, "NewIcon", NULL, NULL);
+            if (!tray->pixmaps[PAUSED_ICON] || !tray->pixmaps[ACTIVE_ICON])
+                g_dbus_connection_emit_signal(tray->bus, NULL, ITEM_PATH, ITEM_IFACE, "NewOverlayIcon", NULL, NULL);
+            g_dbus_connection_emit_signal(tray->bus, NULL, ITEM_PATH, ITEM_IFACE, "NewToolTip", NULL, NULL);
+            update_status(tray);
+        }
+        g_dbus_connection_emit_signal(tray->bus, NULL, MENU_PATH, MENU_IFACE, "LayoutUpdated",
+                                     g_variant_new("(ui)", ++tray->revision, ROOT), NULL);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean quit_loop(gpointer data)
+{
+    struct tray *tray = data;
+    g_main_loop_quit(tray->loop);
+    return G_SOURCE_REMOVE;
+}
+
+static void on_tray_thread(struct tray *tray, GSourceFunc callback)
+{
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, callback, tray, NULL);
+    g_source_attach(source, tray->context);
+    g_source_unref(source);
+}
+
+// GdkPixbuf is optional. Without its SVG loader, pass SVG paths to the desktop.
+struct icon_renderer {
+    GObject *(*load)(const char *, int, int, gboolean, GError **);
+    gboolean (*png)(GObject *, gchar **, gsize *, const char *, char **, char **, GError **);
+};
+
+static GBytes *render_menu_png(const struct icon_renderer *renderer, const char *path)
+{
+    if (!path || !renderer->load || !renderer->png)
+        return NULL;
+    g_autoptr(GObject) image = renderer->load(path, 44, 44, TRUE, NULL);
+    if (!image)
+        return NULL;
+    g_autofree gchar *pixels = NULL;
+    gsize length = 0;
+    if (!renderer->png(image, &pixels, &length, "png", NULL, NULL, NULL))
+        return NULL;
+    return g_bytes_new_take(g_steal_pointer(&pixels), length);
+}
+
+static GBytes *render_tray_pixmaps(const struct icon_renderer *renderer, const char *path)
+{
+    if (!path || !renderer->load)
+        return NULL;
+    g_autoptr(GByteArray) output = g_byte_array_new();
+    for (size_t i = 0; i < G_N_ELEMENTS(tray_icon_sizes); i++) {
+        guint size = tray_icon_sizes[i];
+        g_autoptr(GObject) image = renderer->load(path, (int)size, (int)size, TRUE, NULL);
+        if (!image)
+            return NULL;
+        const guint8 *pixels = NULL;
+        int channels, stride, width, height;
+        g_object_get(image, "pixels", &pixels, "n-channels", &channels, "rowstride", &stride,
+                     "width", &width, "height", &height, NULL);
+        if (!pixels || (channels != 3 && channels != 4) || width != (int)size || height != (int)size)
+            return NULL;
+
+        for (guint y = 0; y < size; y++) {
+            const guint8 *pixel = pixels + y * stride;
+            for (guint x = 0; x < size; x++, pixel += channels) {
+                guint8 argb[] = {channels == 4 ? pixel[3] : 255, pixel[0], pixel[1], pixel[2]};
+                g_byte_array_append(output, argb, sizeof argb);
+            }
+        }
+    }
+    return g_byte_array_free_to_bytes(g_steal_pointer(&output));
+}
+
+static bool plasma_session(void)
+{
+    const char *desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    if (!desktop)
+        return false;
+
+    g_auto(GStrv) desktops = g_strsplit(desktop, ":", -1);
+    for (size_t i = 0; desktops[i]; i++)
+        if (g_ascii_strcasecmp(desktops[i], "KDE") == 0 || g_ascii_strcasecmp(desktops[i], "Plasma") == 0)
+            return true;
+    return false;
+}
+
+static char *icon_path(const char *directory, const char *filename)
+{
+    g_autofree char *path = g_build_filename(directory, filename, NULL);
+    return g_file_test(path, G_FILE_TEST_IS_REGULAR) ? g_steal_pointer(&path) : NULL;
+}
+
+static char *icon_uri(const char *directory, const char *filename)
+{
+    g_autofree char *path = icon_path(directory, filename);
+    return path ? g_filename_to_uri(path, NULL, NULL) : NULL;
+}
+
+static void load_icons(struct tray *tray, const char *directory)
+{
+    struct icon_renderer renderer = {0};
+    // The library registers persistent GTypes, so it must stay mapped.
+    void *library = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
+    if (library) {
+        renderer.load = dlsym(library, "gdk_pixbuf_new_from_file_at_scale");
+        renderer.png = dlsym(library, "gdk_pixbuf_save_to_bufferv");
+    }
+
+    const char *app_svgs[] = {"swatch-s.svg", "icon.svg"};
+    for (size_t i = 0; i < STATE_ICON_COUNT; i++) {
+        tray->app_icons[i] = icon_path(directory, app_svgs[i]);
+        tray->pixmaps[i] = render_tray_pixmaps(&renderer, tray->app_icons[i]);
+    }
+
+    tray->info_icon = icon_uri(directory, "data-information.svg");
+    tray->error_icon = icon_uri(directory, "data-error.svg");
+
+    // Plasma loads SVG directly. DBusMenu consumers can also receive PNG bytes.
+    bool use_svg = plasma_session();
+    const char *menu_names[MENU_ICON_COUNT] = {
+        [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
+        [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log", [QUIT] = "exit",
+    };
+    for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
+        if (!menu_names[i])
+            continue;
+        struct menu_icon *icon = &tray->menu_icons[i];
+        g_autofree char *svg = g_strconcat(menu_names[i], ".svg", NULL);
+        g_autofree char *path = icon_path(directory, svg);
+        if (!use_svg)
+            icon->png = render_menu_png(&renderer, path);
+        if (!icon->png)
+            icon->svg = g_steal_pointer(&path);
+    }
+    if (library)
+        dlclose(library);
+}
+
+static void free_tray(struct tray *tray)
+{
+    close(tray->actions[0]);
+    close(tray->actions[1]);
+    g_main_loop_unref(tray->loop);
+    g_main_context_unref(tray->context);
+    g_free(tray->name);
+    g_free(tray->description);
+    g_free(tray->url);
+    g_free(tray->config);
+    g_free(tray->journal_unit);
+    g_free(tray->history_path);
+    for (size_t i = 0; i < STATE_ICON_COUNT; i++) {
+        g_clear_pointer(&tray->pixmaps[i], g_bytes_unref);
+        g_free(tray->app_icons[i]);
+    }
+    for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
+        g_clear_pointer(&tray->menu_icons[i].png, g_bytes_unref);
+        g_free(tray->menu_icons[i].svg);
+    }
+    g_free(tray->watcher_owner);
+    g_free(tray->notification_owner);
+    g_free(tray->info_icon);
+    g_free(tray->error_icon);
+    g_free(tray);
+}
+
+struct tray *tray_start(const char *project, const char *config, unsigned port,
+                        const char *journal_unit, const char *history_path, const char *icons)
+{
+    if (!g_getenv("DBUS_SESSION_BUS_ADDRESS") && !g_getenv("DISPLAY") && !g_getenv("WAYLAND_DISPLAY"))
+        return NULL;
+    int actions[2];
+    if (pipe2(actions, O_CLOEXEC | O_NONBLOCK) < 0) {
+        perror("Swatch: tray");
+        return NULL;
+    }
+    struct tray *tray = g_new0(struct tray, 1);
+    tray->actions[0] = actions[0];
+    tray->actions[1] = actions[1];
+    tray->context = g_main_context_new();
+    tray->loop = g_main_loop_new(tray->context, false);
+    tray->revision = 1;
+    tray->name = g_strdup_printf("swatch-%s", project);
+    tray->description = g_strdup_printf("Swatch — %s", project);
+    tray->config = g_strdup(config);
+    tray->journal_unit = g_strdup(journal_unit);
+    tray->history_path = g_strdup(history_path);
+    tray->url = g_strdup_printf("http://localhost:%u", port);
+    if (icons)
+        load_icons(tray, icons);
+    atomic_init(&tray->requested_state, 0);
+    sigset_t blocked, previous;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGINT);
+    sigaddset(&blocked, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &blocked, &previous);
+    int error = pthread_create(&tray->worker, NULL, serve_tray, tray);
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
+    if (error) {
+        fprintf(stderr, "Значок Swatch недоступен: %s\n", g_strerror(error));
+        free_tray(tray);
+        return NULL;
+    }
+    return tray;
+}
+
+void tray_update(struct tray *tray, bool active, bool proxy_ready)
+{
+    if (tray) {
+        atomic_store(&tray->requested_state, INITIALIZED | (active ? RUNNING : 0) | (proxy_ready ? PROXY_READY : 0));
+        on_tray_thread(tray, update_item);
+    }
+}
+
+int tray_fd(const struct tray *tray)
+{
+    return tray ? tray->actions[0] : -1;
+}
+
+enum tray_action tray_read(const struct tray *tray)
+{
+    unsigned char action;
+    ssize_t result;
+    do {
+        result = read(tray->actions[0], &action, sizeof action);
+    } while (result < 0 && errno == EINTR);
+    return result == sizeof action ? action : TRAY_NONE;
+}
+
+void tray_destroy(struct tray *tray)
+{
+    if (tray) {
+        on_tray_thread(tray, quit_loop);
+        pthread_join(tray->worker, NULL);
+        free_tray(tray);
+    }
+}

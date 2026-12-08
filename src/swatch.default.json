@@ -1,0 +1,65 @@
+{
+	// Имя проекта в трее и уведомлениях. Подставляется вместо {name} в адрес прокси.
+	"name": "@PROJECT@",
+
+	// Относительные пути считаются от каталога swatch.json.
+	// Изменения .scss в этой папке и её подпапках запускают пересборку всех targets.
+	"watch": "www/assets/scss",
+
+	// Слева точка входа SCSS, справа путь к готовому CSS. Пар может быть несколько.
+	"targets": {
+		"www/assets/scss/main.scss": "www/assets/css/main.css"
+	},
+
+	// expanded — читаемый CSS с отступами, compressed — компактный CSS.
+	"style": "expanded",
+
+	// Записывать карту .css.map, чтобы в DevTools видеть исходные строки SCSS.
+	"sourceMap": true,
+
+	// Системные уведомления об успешной сборке и ошибках через notify-send.
+	"notifications": true,
+
+	// Скрыть предупреждения об устаревших @import, if() и глобальных функциях Sass.
+	// Пустой список [] показывает все предупреждения. Ошибки Sass выводятся всегда.
+	"silenceDeprecations": ["import", "if-function", "global-builtin"],
+
+	// Lightning CSS обрабатывает результат Sass и добавляет префиксы по списку Browserslist.
+	// Здесь выбраны последние две версии каждого указанного браузера. Отключение: "lightningCss": false.
+	"lightningCss": {
+		"browsers": [
+			"last 2 Chrome versions",
+			"last 2 Firefox versions",
+			"last 2 Edge versions",
+			"last 2 Safari versions",
+			"last 2 iOS versions"
+		]
+	},
+
+	// Локальный прокси и автообновление страницы. Для включения замени false объектом из примера.
+	"liveReload": false
+
+	/* Пример значения liveReload:
+	{
+		// Исходный адрес сайта. Укажи адрес сайта или используй имя проекта как хост.
+		"proxy": "http://{name}",
+
+		// Открывай сайт через http://localhost:8088. Для параллельных проектов нужны разные порты.
+		"port": 8088,
+
+		// Корень наблюдения за страницами и ресурсами. "." — весь проект.
+		"watch": ".",
+
+		// При правках PHP, шаблонов, HTML, JS и ручном редактировании CSS — обычная перезагрузка.
+		// Для SCSS принудительная перезагрузка происходит после успешной записи CSS.
+		"extensions": [".php", ".html", ".htm", ".tpl", ".scss", ".css", ".js", ".mjs"],
+
+		// Поддеревья, исключённые из live reload. !srv — буквальное имя папки.
+		// .git и node_modules пропускаются автоматически.
+		"ignore": [
+			"cache", "templates_c", "logs", "sql", "!srv", "vendor",
+			"www/pics", "www/assets/cache", "www/assets/vendor"
+		]
+	}
+	*/
+}

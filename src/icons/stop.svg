@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="2 2 18 18">
+    <path d="M0 0h22v22H0z" fill="none" />
+    <g fill="currentColor" fill-rule="evenodd" style="color:#232629">
+        <path d="M11 3a8 8 0 0 0-8 8 8 8 0 0 0 8 8 8 8 0 0 0 8-8 8 8 0 0 0-8-8zm0 1a7 7 0 0 1 7 7 7 7 0 0 1-7 7 7 7 0 0 1-7-7 7 7 0 0 1 7-7z" stroke="currentColor" stroke-width="0.42" stroke-linejoin="round" />
+        <path d="M8 8h6v6H8z" stroke="currentColor" stroke-width="0.42" stroke-linejoin="round" />
+    </g>
+</svg>
