@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#define LIVE_PATH "/__swatch/"
 #define BUFFER_HIGH (1024U * 1024)
 #define HTML_LIMIT (8U * 1024 * 1024)
 
@@ -69,19 +70,6 @@ static const char client[] =
     "    finally { location.reload(true); }\n"
     "  });\n"
     "})();\n";
-
-static const char open_page[] =
-    "<!doctype html><html data-swatch-open><head><meta charset=\"utf-8\">"
-    "<title>Swatch</title>"
-    "<noscript><meta http-equiv=\"refresh\" content=\"0;url=/\"></noscript>"
-    "</head><body><a href=\"/\">Открыть проект</a>"
-    "<script>"
-    "const openProject = () => location.replace('/');"
-    "setTimeout(() => {"
-    "  if (!document.documentElement.hasAttribute('data-swatch-extension')) openProject();"
-    "}, 500);"
-    "setTimeout(openProject, 5000);"
-    "</script></body></html>";
 
 static void send_text(struct evhttp_request *request, const char *type, const char *text)
 {
@@ -581,15 +569,6 @@ static void incoming(struct evhttp_request *request, void *argument)
     }
     if (method == EVHTTP_REQ_GET && !strcmp(uri, LIVE_PATH "client.js")) {
         send_text(request, "text/javascript; charset=utf-8", client);
-    } else if (method == EVHTTP_REQ_GET && !strcmp(uri, LIVE_OPEN_PATH)) {
-        const char *site = evhttp_find_header(evhttp_request_get_input_headers(request), "Sec-Fetch-Site");
-        if (site && strcmp(site, "none") && strcmp(site, "same-origin")) {
-            evhttp_send_error(request, 403, NULL);
-            return;
-        }
-        evhttp_add_header(evhttp_request_get_output_headers(request), "Content-Security-Policy",
-                          "default-src 'none'; script-src 'unsafe-inline'; frame-ancestors 'none'");
-        send_text(request, "text/html; charset=utf-8", open_page);
     } else if (method == EVHTTP_REQ_GET && !strncmp(uri, LIVE_PATH "events?", sizeof LIVE_PATH "events?" - 1)) {
         subscribe(server, request, uri + sizeof LIVE_PATH "events?" - 1);
     } else if (method == EVHTTP_REQ_POST && !strcmp(uri, LIVE_PATH "hard")) {

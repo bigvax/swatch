@@ -1,6 +1,5 @@
 #define _GNU_SOURCE
 #include "tray.h"
-#include "live.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -260,7 +259,7 @@ static void open_settings(struct tray *tray)
         "kate", "kwrite", "gnome-text-editor", "gedit", "mousepad", "xed", "pluma", "leafpad", "xedit",
     };
     size_t first = 3;
-    if (desktop_matches("LXQt", NULL))
+    if (desktop_matches("LXQt", "Lubuntu"))
         first = 0;
     else if (desktop_matches("KDE", "Plasma"))
         first = 1;
@@ -305,7 +304,7 @@ static void open_history_terminal(struct tray *tray)
         {"xfce4-terminal", "-x", NULL},
         {"x-terminal-emulator", "-e", NULL},
     };
-    const size_t first = desktop_matches("LXQt", NULL) ? 0 : 1;
+    const size_t first = desktop_matches("LXQt", "Lubuntu") ? 0 : 1;
     for (size_t offset = 0; offset < G_N_ELEMENTS(terminals); offset++) {
         size_t i = (first + offset) % G_N_ELEMENTS(terminals);
         g_autofree char *terminal = g_find_program_in_path(terminals[i].name);
@@ -912,7 +911,7 @@ struct tray *tray_start(const char *project, const char *config, unsigned port,
     tray->config = g_strdup(config);
     tray->journal_unit = g_strdup(journal_unit);
     tray->history_path = g_strdup(history_path);
-    tray->url = g_strdup_printf("http://localhost:%u" LIVE_OPEN_PATH, port);
+    tray->url = g_strdup_printf("http://localhost:%u", port);
     if (icons)
         load_icons(tray, icons);
     atomic_init(&tray->requested_state, 0);

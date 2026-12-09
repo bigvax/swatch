@@ -197,6 +197,9 @@ for path in "${swatch_legacy_files[@]}"; do
         rm -f -- "$stage/runtime/$path"
     fi
 done
+for dir in "${swatch_legacy_dirs[@]}"; do
+    rmdir -- "$stage/runtime/$dir" 2>/dev/null || true
+done
 for path in "${swatch_files[@]}"; do
     package_file "$path"
     # Сначала убираем прежнюю запись, чтобы не писать через ссылку.
