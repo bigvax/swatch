@@ -41,7 +41,8 @@ SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c
 HEADERS := src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg))
+ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/browser/*/manifest.json))
+BROWSER_SCRIPTS := $(foreach browser,firefox chrome,$(addprefix build/browser/$(browser)/,background.js open.js))
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 
 .PHONY: all swatch deb clean remove-legacy-icons
@@ -55,7 +56,7 @@ swatch: build/swatch remove-legacy-icons
 remove-legacy-icons:
 	$(RM) $(LEGACY_ICONS)
 
-build/swatch: $(SOURCES) $(HEADERS) $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) build/swatch-log
+build/swatch: $(SOURCES) $(HEADERS) $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) $(BROWSER_SCRIPTS) build/swatch-log
 ifdef CORE_PC
 	$(call check-pc,$(CORE_PC))
 endif
@@ -75,6 +76,13 @@ $(DART_SASS) $(LIGHTNING_LIB): build/%: src/vendor/%
 $(ASSETS): build/%: src/% Makefile
 	mkdir -p $(@D)
 	cp -p $< $@
+
+$(BROWSER_SCRIPTS): build/browser/%.js: Makefile
+	mkdir -p $(@D)
+	cp -p src/browser/$(@F) $@
+
+build/browser/firefox/background.js build/browser/chrome/background.js: src/browser/background.js
+build/browser/firefox/open.js build/browser/chrome/open.js: src/browser/open.js
 
 clean:
 	$(RM) -r build

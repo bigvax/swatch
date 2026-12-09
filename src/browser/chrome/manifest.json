@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Swatch — вкладка проекта",
+  "version": "1.0.0",
+  "description": "Переключает на открытую вкладку Live Reload при запуске сайта из трея Swatch.",
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/__swatch/open",
+        "http://127.0.0.1/__swatch/open"
+      ],
+      "js": [
+        "open.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

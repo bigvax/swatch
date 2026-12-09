@@ -3,6 +3,9 @@
 
 #include <stdbool.h>
 
+#define LIVE_PATH "/__swatch/"
+#define LIVE_OPEN_PATH LIVE_PATH "open"
+
 enum reload_kind { RELOAD_NONE, RELOAD_SOFT, RELOAD_HARD };
 struct live_server;
 

@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tray.h"
+#include "live.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -911,7 +912,7 @@ struct tray *tray_start(const char *project, const char *config, unsigned port,
     tray->config = g_strdup(config);
     tray->journal_unit = g_strdup(journal_unit);
     tray->history_path = g_strdup(history_path);
-    tray->url = g_strdup_printf("http://localhost:%u", port);
+    tray->url = g_strdup_printf("http://localhost:%u" LIVE_OPEN_PATH, port);
     if (icons)
         load_icons(tray, icons);
     atomic_init(&tray->requested_state, 0);
