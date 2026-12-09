@@ -37,11 +37,11 @@ define check-pc
 	}
 endef
 
-SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c
-HEADERS := src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h
+SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c
+HEADERS := src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg))
+ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 
 .PHONY: all swatch deb clean remove-legacy-icons
@@ -55,7 +55,7 @@ swatch: build/swatch remove-legacy-icons
 remove-legacy-icons:
 	$(RM) $(LEGACY_ICONS)
 
-build/swatch: $(SOURCES) $(HEADERS) $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) build/swatch-log
+build/swatch: $(SOURCES) $(HEADERS) $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) build/swatch-log build/swatch-settings
 ifdef CORE_PC
 	$(call check-pc,$(CORE_PC))
 endif
@@ -67,6 +67,13 @@ ifdef VIEWER_PC
 endif
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(LDLIBS)
+
+build/swatch-settings: src/settings.cpp src/settings_protocol.h Makefile
+ifdef VIEWER_PC
+	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
+endif
+	mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
 
 $(DART_SASS) $(LIGHTNING_LIB): build/%: src/vendor/%
 	mkdir -p $(@D)

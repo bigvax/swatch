@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tray.h"
+#include "settings_protocol.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -11,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define ITEM_PATH "/StatusNotifierItem"
@@ -71,7 +73,7 @@ struct tray {
     int actions[2];
     atomic_uint requested_state;
     unsigned state, revision;
-    char *name, *description, *url, *config, *journal_unit, *history_path;
+    char *name, *description, *url, *config, *fallback, *journal_unit, *history_path;
     GBytes *pixmaps[STATE_ICON_COUNT];
     struct menu_icon menu_icons[MENU_ICON_COUNT];
     char *app_icons[STATE_ICON_COUNT], *info_icon, *error_icon, *notification_owner, *watcher_owner;
@@ -177,7 +179,7 @@ static void desktop_failed(struct tray *tray, enum desktop_action action)
     }
     const char *messages[] = {
         [OPEN_BROWSER] = "Не удалось открыть сайт.",
-        [OPEN_SETTINGS] = "Не удалось открыть настройки в редакторе.",
+        [OPEN_SETTINGS] = "Не удалось открыть окно настроек.",
         [OPEN_TERMINAL] = "Не удалось открыть журнал. Используй команду swatch --logs.",
     };
     const char *message = messages[action];
@@ -192,10 +194,24 @@ static void desktop_failed(struct tray *tray, enum desktop_action action)
     }
 }
 
+static bool queue_action(struct tray *tray, unsigned char action)
+{
+    ssize_t result;
+    do {
+        result = write(tray->actions[1], &action, sizeof action);
+    } while (result < 0 && errno == EINTR);
+    return result == sizeof action;
+}
+
 static void desktop_child_done(GPid pid, gint status, gpointer data)
 {
     struct desktop_launch *launch = data;
     g_spawn_close_pid(pid);
+    if (launch->action == OPEN_SETTINGS && WIFEXITED(status) && WEXITSTATUS(status) == SWATCH_SETTINGS_APPLY) {
+        if (!queue_action(launch->tray, TRAY_APPLY_SETTINGS))
+            fprintf(stderr, "Swatch: настройки сохранены, но не удалось запросить перезапуск.\n");
+        return;
+    }
     g_autoptr(GError) error = NULL;
     if (!g_spawn_check_wait_status(status, &error)) {
         fprintf(stderr, "Swatch: %s\n", error->message);
@@ -252,31 +268,23 @@ static void open_site(struct tray *tray)
     launch_application(tray, args, OPEN_BROWSER);
 }
 
+static void launch_desktop_command(struct tray *tray, char **command, enum desktop_action action);
+
 static void open_settings(struct tray *tray)
 {
-    const char *const editors[] = {
-        "featherpad",
-        "kate", "kwrite", "gnome-text-editor", "gedit", "mousepad", "xed", "pluma", "leafpad", "xedit",
-    };
-    size_t first = 3;
-    if (desktop_matches("LXQt", "Lubuntu"))
-        first = 0;
-    else if (desktop_matches("KDE", "Plasma"))
-        first = 1;
-    for (size_t i = 0; i < G_N_ELEMENTS(editors); i++) {
-        g_autofree char *editor = g_find_program_in_path(editors[(first + i) % G_N_ELEMENTS(editors)]);
-        if (editor) {
-            char *args[] = {editor, tray->config, NULL};
-            launch_application(tray, args, OPEN_SETTINGS);
-            return;
-        }
+    g_autofree char *executable = g_file_read_link("/proc/self/exe", NULL);
+    g_autofree char *directory = executable ? g_path_get_dirname(executable) : NULL;
+    g_autofree char *editor = directory ? g_build_filename(directory, "swatch-settings", NULL) : NULL;
+    if (!editor) {
+        desktop_failed(tray, OPEN_SETTINGS);
+        return;
     }
-    fprintf(stderr, "Swatch: текстовый редактор не найден в PATH. Файл: %s\n", tray->config);
-    desktop_failed(tray, OPEN_SETTINGS);
+    char *args[] = {editor, tray->config, tray->fallback, "--from-tray", NULL};
+    launch_desktop_command(tray, args, OPEN_SETTINGS);
 }
 
 // A scope keeps the window open independently of the service it is observing.
-static void launch_history_command(struct tray *tray, char **command, enum desktop_action action)
+static void launch_desktop_command(struct tray *tray, char **command, enum desktop_action action)
 {
     if (!tray->journal_unit) {
         launch_application(tray, command, action);
@@ -322,7 +330,7 @@ static void open_history_terminal(struct tray *tray)
             char *tail[] = {"tail", "-n", "100", "-F", "--", tray->history_path, NULL};
             memcpy(args + count, tail, sizeof tail);
         }
-        launch_history_command(tray, args, OPEN_TERMINAL);
+        launch_desktop_command(tray, args, OPEN_TERMINAL);
         return;
     }
     fprintf(stderr, "Swatch: терминал не найден в PATH.\n");
@@ -341,7 +349,7 @@ static void open_history(struct tray *tray)
 
     char *args[] = {viewer, "--project", tray->description, tray->journal_unit ? "--unit" : "--file",
                     tray->journal_unit ?: tray->history_path, NULL};
-    launch_history_command(tray, args, OPEN_VIEWER);
+    launch_desktop_command(tray, args, OPEN_VIEWER);
 }
 
 static void item_call(GDBusConnection *connection, const char *sender, const char *path,
@@ -463,12 +471,8 @@ static bool activate(struct tray *tray, gint id, const char *event)
             action = TRAY_RESTART;
         else if (id == QUIT)
             action = TRAY_EXIT;
-        if (action != TRAY_NONE) {
-            ssize_t result;
-            do {
-                result = write(tray->actions[1], &action, sizeof action);
-            } while (result < 0 && errno == EINTR);
-        }
+        if (action != TRAY_NONE && !queue_action(tray, action))
+            fprintf(stderr, "Swatch: не удалось передать команду из меню.\n");
     }
     return true;
 }
@@ -873,6 +877,7 @@ static void free_tray(struct tray *tray)
     g_free(tray->description);
     g_free(tray->url);
     g_free(tray->config);
+    g_free(tray->fallback);
     g_free(tray->journal_unit);
     g_free(tray->history_path);
     for (size_t i = 0; i < STATE_ICON_COUNT; i++) {
@@ -890,7 +895,7 @@ static void free_tray(struct tray *tray)
     g_free(tray);
 }
 
-struct tray *tray_start(const char *project, const char *config, unsigned port,
+struct tray *tray_start(const char *project, const char *config, const char *fallback, unsigned port,
                         const char *journal_unit, const char *history_path, const char *icons)
 {
     if (!g_getenv("DBUS_SESSION_BUS_ADDRESS") && !g_getenv("DISPLAY") && !g_getenv("WAYLAND_DISPLAY"))
@@ -909,6 +914,7 @@ struct tray *tray_start(const char *project, const char *config, unsigned port,
     tray->name = g_strdup_printf("swatch-%s", project);
     tray->description = g_strdup_printf("Swatch — %s", project);
     tray->config = g_strdup(config);
+    tray->fallback = g_strdup(fallback);
     tray->journal_unit = g_strdup(journal_unit);
     tray->history_path = g_strdup(history_path);
     tray->url = g_strdup_printf("http://localhost:%u", port);

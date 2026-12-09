@@ -1,7 +1,7 @@
 # Общие пути и список файлов для установщика и сборки пакета.
 swatch_marker='Swatch: managed user installation v1'
 swatch_files=(
-    swatch swatch-log projects.json swatch.default.json
+    swatch swatch-log swatch-settings projects.json swatch.default.json
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
     icons/icon.svg icons/swatch-s.svg
@@ -9,6 +9,7 @@ swatch_files=(
     icons/play.svg icons/stop.svg icons/globe.svg icons/log.svg
     icons/refresh.svg icons/configure.svg icons/exit.svg
     icons/16/{play,stop,globe,log,refresh,configure,exit}.svg
+    icons/settings/{light,dark}/{save,view-refresh,folder-new,dialog-cancel,window-close,go-next,list-add,paint-none,folder-open,document-open,code-context,format-indent-more,globe,configure,view-filter,link,link-ext}.{svg,png}
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt
@@ -16,6 +17,7 @@ swatch_files=(
 )
 swatch_legacy_files=(
     uninstall.sh
+    icons/settings/{light,dark}/{document-save,list-remove}.{svg,png}
     icons/swatch.png icons/swatch-s.png icons/swatch.argb icons/swatch-s.argb
     icons/play.png icons/stop.png icons/globe.png icons/log.png icons/ok.png
     icons/refresh.png icons/configure.png icons/application-exit.png icons/application-exit.svg
@@ -23,7 +25,7 @@ swatch_legacy_files=(
     browser/{firefox,chrome}/{manifest.json,background.js,open.js}
 )
 swatch_legacy_dirs=(browser/firefox browser/chrome browser)
-swatch_dirs=(lib dart-sass/src dart-sass icons/16 icons "${swatch_legacy_dirs[@]}" doc)
+swatch_dirs=(lib dart-sass/src dart-sass icons/16 icons/settings/light icons/settings/dark icons/settings icons "${swatch_legacy_dirs[@]}" doc)
 
 die() {
     printf 'Swatch: %s\n' "$*" >&2

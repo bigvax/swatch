@@ -20,6 +20,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include "css_format.h"
 #include "history.h"
 #include "lightning.h"
 #include "live.h"
@@ -162,7 +163,28 @@ static char *project_config(const char *alias)
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC(json_object, json_object_put)
 
-static int init_project_locked(const char *alias, const char *directory, const char *registry)
+static char *project_template(const char *alias)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree char *template_path = bundled_path("swatch.default.json");
+    g_autofree char *template = NULL;
+    if (!template_path)
+        fail("Не удалось найти шаблон swatch.json.");
+    if (!g_file_get_contents(template_path, &template, NULL, &error))
+        fail(error->message);
+    const char marker[] = "\"@PROJECT@\"";
+    const char *name = strstr(template, marker);
+    if (!name)
+        fail("В шаблоне swatch.json отсутствует поле имени проекта.");
+    g_autoptr(json_object) encoded = json_object_new_string(alias);
+    g_autofree char *prefix = g_strndup(template, (gsize)(name - template));
+    return g_strconcat(prefix,
+        json_object_to_json_string_ext(encoded, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE),
+        name + sizeof marker - 1, NULL);
+}
+
+static int init_project_locked(const char *alias, const char *directory, const char *registry,
+                               json_object *custom_config)
 {
     struct stat info;
     g_autofree char *registry_target = NULL;
@@ -196,22 +218,10 @@ static int init_project_locked(const char *alias, const char *directory, const c
         "\n", NULL);
 
     g_autofree char *config = join(directory, "swatch.json");
-    g_autofree char *template_path = bundled_path("swatch.default.json");
-    g_autofree char *template = NULL;
     g_autoptr(GError) error = NULL;
-    if (!template_path)
-        fail("Не удалось найти шаблон swatch.json.");
-    if (!g_file_get_contents(template_path, &template, NULL, &error))
-        fail(error->message);
-    const char marker[] = "\"@PROJECT@\"";
-    const char *name = strstr(template, marker);
-    if (!name)
-        fail("В шаблоне swatch.json отсутствует поле имени проекта.");
-    g_autoptr(json_object) encoded = json_object_new_string(alias);
-    g_autofree char *prefix = g_strndup(template, (gsize)(name - template));
-    g_autofree char *contents = g_strconcat(prefix,
-        json_object_to_json_string_ext(encoded, JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE),
-        name + sizeof marker - 1, NULL);
+    g_autofree char *contents = custom_config ? g_strconcat(
+        json_object_to_json_string_ext(custom_config, JSON_C_TO_STRING_PRETTY | JSON_C_TO_STRING_NOSLASHESCAPE),
+        "\n", NULL) : project_template(alias);
 
     // Публикуем готовый конфиг целиком и только на свободное имя.
     g_autofree char *staging = join(directory, STAGING_PREFIX "XXXXXX");
@@ -242,7 +252,7 @@ static int init_project_locked(const char *alias, const char *directory, const c
     return result;
 }
 
-static int init_project(const char *alias, const char *path)
+static int init_project(const char *alias, const char *path, json_object *custom_config)
 {
     if (!alias || !*alias || !g_utf8_validate(alias, -1, NULL))
         fail("Укажи имя проекта в UTF-8. См. --help.");
@@ -266,7 +276,7 @@ static int init_project(const char *alias, const char *path)
             close(lock);
         return EXIT_FAILURE;
     }
-    int result = init_project_locked(alias, directory, registry);
+    int result = init_project_locked(alias, directory, registry, custom_config);
     close(lock);
     return result;
 }
@@ -295,11 +305,11 @@ static int run(char *const argv[])
     }
 }
 
-enum swatch_action { FOREGROUND, START, STATUS, STOP, RESTART, LOGS, INIT };
+enum swatch_action { FOREGROUND, START, STATUS, STOP, RESTART, LOGS, INIT, SETTINGS, NEW_PROJECT, CHECK_CONFIG, RESTART_RUNNING };
 
 enum cli_option {
     OPT_UNKNOWN, OPT_INIT, OPT_START, OPT_STATUS, OPT_STOP, OPT_RESTART, OPT_LOGS,
-    OPT_ONCE, OPT_CONFIG, OPT_VERSION, OPT_HELP, OPT_END
+    OPT_ONCE, OPT_CONFIG, OPT_SETTINGS, OPT_NEW_PROJECT, OPT_CHECK_CONFIG, OPT_RESTART_RUNNING, OPT_VERSION, OPT_HELP, OPT_END
 };
 
 static const struct {
@@ -314,6 +324,10 @@ static const struct {
     [OPT_LOGS] = {"-l", "--logs", NULL, "Показать последние 50 строк журнала фонового проекта.", LOGS},
     [OPT_ONCE] = {"-o", "--once", NULL, "Собрать CSS один раз и завершить работу."},
     [OPT_CONFIG] = {"-c", "--config", "ПУТЬ", "Использовать конфиг по указанному пути."},
+    [OPT_SETTINGS] = {NULL, "--settings", NULL, "Открыть форму настроек проекта.", SETTINGS},
+    [OPT_NEW_PROJECT] = {NULL, "--new-project", NULL, "Открыть мастер создания проекта.", NEW_PROJECT},
+    [OPT_CHECK_CONFIG] = {NULL, "--check-config", NULL, "Проверить настройки проекта.", CHECK_CONFIG},
+    [OPT_RESTART_RUNNING] = {NULL, "--restart-running", NULL, "Перезапустить работающий фоновый проект.", RESTART_RUNNING},
     [OPT_VERSION] = {"-v", "--version", NULL, "Показать версию Swatch."},
     [OPT_HELP] = {"-h", "--help", NULL, "Показать эту справку."},
     [OPT_END] = {NULL, "--", NULL, "Считать следующие аргументы позиционными."}
@@ -423,7 +437,13 @@ static int background(enum swatch_action action, const char *config, const char 
     } else {
         // systemctl is-active distinguishes a loaded inactive unit (3) from an absent unit (4).
         int state = run((char *[]){"systemctl", "--user", "is-active", "--quiet", "--", unit, NULL});
-        if (state != 0 && state != 3 && state != 4) {
+        if (action == RESTART_RUNNING) {
+            if (state != 0) {
+                fputs("Фоновый проект Swatch не запущен или недоступен. Если он запущен в терминале, открой настройки из трея.\n", stderr);
+                return EXIT_FAILURE;
+            }
+            result = run((char *[]){ "systemctl", "--user", "try-restart", "--", unit, NULL });
+        } else if (state != 0 && state != 3 && state != 4) {
             result = state;
         } else if ((action == START && state == 0) || (action == STOP && state == 4)) {
             printf(action == START ? "Swatch уже запущен (%s).\n" : "Swatch уже остановлен (%s).\n", config);
@@ -509,9 +529,8 @@ static int publish(const char *staged, const char *path)
 }
 
 /* Staging one directory down adds one ../ to Sass's relative source URLs. */
-static bool relocate_map(const char *path, bool processed)
+static bool relocate_map(const char *path, json_object *map, bool processed)
 {
-    json_object *map = json_object_from_file(path);
     json_object *sources = member(map, "sources");
     bool valid = json_object_is_type(sources, json_type_array);
     if (valid) {
@@ -525,8 +544,17 @@ static bool relocate_map(const char *path, bool processed)
         }
         valid = json_object_to_file_ext(path, map, JSON_C_TO_STRING_PLAIN) == 0;
     }
-    json_object_put(map);
     return valid;
+}
+
+static const char *css_processor(json_object *config)
+{
+    const char *selected = string(config, "cssProcessor");
+    if (selected)
+        return selected;
+    if (enabled(config, "lightningCss"))
+        return "lightning";
+    return enabled(config, "autoprefixer") ? "autoprefixer" : "none";
 }
 
 static bool compile(json_object *config, const char *input, const char *output)
@@ -572,10 +600,20 @@ static bool compile(json_object *config, const char *input, const char *output)
         free(args[4 + i]);
     free(args);
 
-    bool processed = enabled(config, "lightningCss");
+    bool processed = strcmp(css_processor(config), "lightning") == 0;
     if (ok && processed)
         ok = lightning_transform(staged, source_map ? staged_map : NULL, compressed);
-    if (ok && source_map && !relocate_map(staged_map, processed)) {
+    g_autoptr(json_object) map = ok && source_map ? json_object_from_file(staged_map) : NULL;
+    const char *indent = string(config, "cssIndent");
+    bool tabs = indent && strcmp(indent, "tabs") == 0;
+    json_object *width = member(config, tabs ? "cssIndentTabs" : "cssIndentWidth");
+    unsigned indent_width = width ? (unsigned)json_object_get_int(width) : (tabs ? 1 : 2);
+    if (ok && !compressed && (!source_map || map)
+        && !css_format(staged, map, indent, indent_width)) {
+        fprintf(stderr, "%s: не удалось изменить отступы CSS.\n", output);
+        ok = false;
+    }
+    if (ok && source_map && !relocate_map(staged_map, map, processed)) {
         fprintf(stderr, "%s: не удалось подготовить карту исходников.\n", output_map);
         ok = false;
     }
@@ -1000,7 +1038,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
         }
         if (descriptors[2].revents & POLLIN) {
             *action = tray_read(tray);
-            if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT)
+            if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT || *action == TRAY_APPLY_SETTINGS)
                 break;
         }
         if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at)) {
@@ -1045,6 +1083,23 @@ static void validate(json_object *config)
     const char *style = string(config, "style");
     if (member(config, "style") && (!style || (strcmp(style, "compressed") && strcmp(style, "expanded"))))
         fail("style должен быть expanded или compressed.");
+    const char *processor = string(config, "cssProcessor");
+    if (member(config, "cssProcessor") && (!processor ||
+        (strcmp(processor, "none") && strcmp(processor, "lightning") && strcmp(processor, "autoprefixer"))))
+        fail("cssProcessor должен быть none, lightning или autoprefixer.");
+    const char *indent = string(config, "cssIndent");
+    if (member(config, "cssIndent") && (!indent ||
+        (strcmp(indent, "native") && strcmp(indent, "spaces") && strcmp(indent, "tabs"))))
+        fail("cssIndent должен быть native, spaces или tabs.");
+    const char *width_options[] = {"cssIndentWidth", "cssIndentTabs"};
+    for (size_t i = 0; i < G_N_ELEMENTS(width_options); i++) {
+        json_object *width = member(config, width_options[i]);
+        if (width && (!json_object_is_type(width, json_type_int) ||
+            json_object_get_int64(width) < 1 || json_object_get_int64(width) > 8)) {
+            fprintf(stderr, "%s должен быть целым числом от 1 до 8.\n", width_options[i]);
+            exit(EXIT_FAILURE);
+        }
+    }
     const char *flags[] = {"notifications", "sourceMap", "tray"};
     for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         json_object *flag = member(config, flags[i]);
@@ -1108,7 +1163,9 @@ static void show_help(void)
          "Использование:\n"
          "  swatch [-o | --once] [ПРОЕКТ | -c ПУТЬ]\n"
          "  swatch {-s|-t|-x|-r|-l} [ПРОЕКТ | -c ПУТЬ]\n"
-         "  swatch {-i | --init} ПРОЕКТ [КАТАЛОГ]\n"
+         "  swatch {--settings|--check-config} [ПРОЕКТ | -c ПУТЬ]\n"
+         "  swatch --new-project\n"
+         "  swatch {-i | --init} [--config ПУТЬ] ПРОЕКТ [КАТАЛОГ]\n"
          "  swatch {-v | --version}\n"
          "  swatch {-h | --help}\n"
          "\n"
@@ -1153,7 +1210,7 @@ static enum tray_action wait_in_tray(struct tray *tray)
             return TRAY_EXIT;
         if (descriptors[0].revents & POLLIN) {
             enum tray_action action = tray_read(tray);
-            if (action == TRAY_START || action == TRAY_EXIT)
+            if (action == TRAY_START || action == TRAY_EXIT || action == TRAY_APPLY_SETTINGS)
                 return action;
         }
     }
@@ -1161,7 +1218,7 @@ static enum tray_action wait_in_tray(struct tray *tray)
 }
 
 static bool interactive(json_object *config, char *root, const char *project,
-                        const char *config_path, struct live_settings *live)
+                        const char *config_path, const char *fallback, struct live_settings *live, bool *apply_settings)
 {
     json_object *option = member(config, "tray");
     g_autofree char *unit = project_unit(config_path);
@@ -1176,7 +1233,7 @@ static bool interactive(json_object *config, char *root, const char *project,
     }
     g_autofree char *icons = bundled_path("icons");
     struct tray *tray = (!option || json_object_get_boolean(option)) ?
-        tray_start(project, config_path, live->port, service ? unit : NULL, history.path, icons) : NULL;
+        tray_start(project, config_path, fallback, live->port, service ? unit : NULL, history.path, icons) : NULL;
 
     enum tray_action action;
     bool ok;
@@ -1195,7 +1252,24 @@ static bool interactive(json_object *config, char *root, const char *project,
     tray_destroy(tray);
     puts("Наблюдение завершено.");
     history_stop(&history);
+    *apply_settings = ok && !stopped && action == TRAY_APPLY_SETTINGS;
     return ok;
+}
+
+static int restart_current(const char *config, const char *fallback, const char *compiler)
+{
+    // Re-exec in the same terminal or systemd unit; the previous tray and proxy have already stopped.
+    g_auto(GStrv) environment = g_get_environ();
+    environment = g_environ_setenv(environment, "SWATCH_SERVICE_PROJECT", fallback, TRUE);
+    if (compiler && getenv("SWATCH_SASS"))
+        environment = g_environ_setenv(environment, "SWATCH_SASS", compiler, TRUE);
+    puts("Перезапуск Swatch с сохранёнными настройками.");
+    fflush(stdout);
+    const char *binary = "/proc/self/exe";
+    char *args[] = {"swatch", "--config", (char *)config, NULL};
+    execve(binary, args, environment);
+    perror(binary);
+    return EXIT_FAILURE;
 }
 
 int main(int argc, char **argv)
@@ -1241,14 +1315,25 @@ int main(int argc, char **argv)
                 action = cli_options[option].action;
         }
     }
-    if (action == INIT) {
-        if (config_arg || once)
-            fail("--init используется с именем проекта и каталогом. См. --help.");
-        return init_project(alias, project_dir ?: ".");
+    if (action == NEW_PROJECT) {
+        if (alias || config_arg || once)
+            fail("--new-project используется без дополнительных аргументов.");
+        g_autofree char *editor = bundled_path("swatch-settings");
+        if (!editor)
+            fail("Не удалось определить путь к форме настроек.");
+        char *args[] = {editor, "--new-project", NULL};
+        execv(editor, args);
+        perror(editor);
+        return EXIT_FAILURE;
     }
-    if (project_dir)
+    if (action == INIT && !config_arg) {
+        if (once)
+            fail("--init используется с именем проекта и каталогом. См. --help.");
+        return init_project(alias, project_dir ?: ".", NULL);
+    }
+    if (project_dir && action != INIT)
         fail("Ожидается одно имя проекта. См. --help.");
-    if (alias && config_arg)
+    if (alias && config_arg && action != INIT)
         fail("Укажи имя проекта или --config.");
     if (once && action != FOREGROUND)
         fail("--once применяется к разовой сборке в терминале.");
@@ -1264,11 +1349,21 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &on_stop, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    char *selected = alias ? project_config(alias) : NULL;
+    char *selected = alias && action != INIT ? project_config(alias) : NULL;
     const char *path = selected ?: (config_arg ?: "swatch.json");
     char *absolute = realpath(path, NULL);
     if (!absolute) {
         perror(path);
+        return EXIT_FAILURE;
+    }
+    const char *fallback = alias ?: getenv("SWATCH_SERVICE_PROJECT");
+    if (action == SETTINGS) {
+        g_autofree char *editor = bundled_path("swatch-settings");
+        if (!editor)
+            fail("Не удалось определить путь к форме настроек.");
+        char *args[] = {editor, absolute, (char *)(fallback ?: "Swatch"), NULL};
+        execv(editor, args);
+        perror(editor);
         return EXIT_FAILURE;
     }
     if (action == STOP || action == STATUS || action == LOGS) {
@@ -1282,18 +1377,30 @@ int main(int argc, char **argv)
         sass = compiler;
     json_object *config = read_config(absolute);
     validate(config);
-    if (!lightning_configure(member(config, "lightningCss"))) {
+    const char *processor = css_processor(config);
+    bool lightning = strcmp(processor, "lightning") == 0;
+    json_object *lightning_options = member(config, "lightningCss");
+    g_autoptr(json_object) lightning_default = NULL;
+    if (lightning && (!lightning_options || (json_object_is_type(lightning_options, json_type_boolean) &&
+        !json_object_get_boolean(lightning_options))))
+        lightning_options = lightning_default = json_object_new_boolean(true);
+    if ((lightning || !member(config, "cssProcessor")) && !lightning_configure(lightning_options)) {
         json_object_put(config);
         free(absolute);
         free(selected);
         free(compiler);
         return EXIT_FAILURE;
     }
-    if (enabled(config, "lightningCss"))
+    if (lightning)
         puts("Lightning CSS включён.");
-    if (enabled(config, "autoprefixer"))
-        fputs("Эта версия собирает CSS без Autoprefixer.\n", stderr);
+    if (strcmp(processor, "autoprefixer") == 0)
+        fputs("Autoprefixer пока недоступен. CSS будет собран без постобработки.\n", stderr);
     char *directory = parent(absolute);
+    if (action == INIT) {
+        g_autofree char *project_root = realpath(project_dir ?: ".", NULL);
+        if (g_strcmp0(project_root, directory) != 0)
+            fail("Файл --config для нового проекта должен находиться в его каталоге.");
+    }
     if (chdir(directory) == -1) {
         perror(directory);
         return EXIT_FAILURE;
@@ -1302,16 +1409,21 @@ int main(int argc, char **argv)
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))
         fail("Папка watch не найдена или недоступна.");
-    const char *fallback = alias ?: getenv("SWATCH_SERVICE_PROJECT");
     const char *display_name = string(config, "name");
     const char *project = display_name ?: (fallback ?: "Swatch");
     int result;
+    bool apply_settings = false;
     if (once) {
         result = build(config, project) ? EXIT_SUCCESS : EXIT_FAILURE;
     } else {
         struct live_settings live = live_settings(config, directory, project);
-        if (action == FOREGROUND)
-            result = interactive(config, root, project, absolute, &live) ? EXIT_SUCCESS : EXIT_FAILURE;
+        if (action == CHECK_CONFIG)
+            result = EXIT_SUCCESS;
+        else if (action == INIT)
+            result = init_project(alias, directory, config);
+        else if (action == FOREGROUND)
+            result = interactive(config, root, project, absolute, fallback ?: "Swatch", &live,
+                                 &apply_settings) ? EXIT_SUCCESS : EXIT_FAILURE;
         else
             result = background(action, absolute, project, alias, compiler);
         free_settings(&live);
@@ -1319,6 +1431,8 @@ int main(int argc, char **argv)
     json_object_put(config);
     free(root);
     free(directory);
+    if (apply_settings && !stopped)
+        result = restart_current(absolute, fallback ?: "Swatch", compiler);
     free(absolute);
     free(selected);
     free(compiler);

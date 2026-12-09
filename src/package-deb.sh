@@ -24,7 +24,7 @@ for path in "${swatch_files[@]}"; do
     case $path in
         install-common.sh|install.sh) ;;
         doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
-        swatch|swatch-log|dart-sass/sass|dart-sass/src/dart)
+        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;
         *) install -D -m 0644 "build/$path" "$runtime/$path" ;;
     esac
@@ -33,7 +33,7 @@ ln -s "../lib/$package/swatch" "$tree/usr/bin/swatch"
 
 size=$(du -sk "$tree/usr" | cut -f1)
 # A distro build may link json-c and libevent dynamically.
-libraries=$(readelf -d "$runtime/swatch")
+libraries=$(readelf -d "$runtime/swatch" "$runtime/swatch-settings")
 extra_depends=
 if [[ "$libraries" == *'[libjson-c.so.5]'* ]]; then
     extra_depends+=', libjson-c5'
@@ -41,7 +41,7 @@ fi
 if [[ "$libraries" == *'[libevent-2.1.so.7]'* ]]; then
     extra_depends+=', libevent-2.1-7t64'
 fi
-qt=$(readelf -V "$runtime/swatch-log" | awk '/Name: Qt_6[.][0-9]+/{sub(/^.*Name: Qt_/,""); print $1}' | sort -V | tail -1)
+qt=$(readelf -V "$runtime/swatch-log" "$runtime/swatch-settings" | awk '/Name: Qt_6[.][0-9]+/{sub(/^.*Name: Qt_/,""); print $1}' | sort -V | tail -1)
 qt=${qt:-6.8}
 cat > "$tree/DEBIAN/control" <<CONTROL
 Package: $package
@@ -56,7 +56,7 @@ Recommends: libnotify-bin, librsvg2-common, xdg-utils
 Suggests: qt6-wayland, qt6-svg-plugins
 Description: SCSS watcher and live reload proxy
  Watches local Sass projects, compiles CSS and reloads the browser after
- changes. Includes Dart Sass, Lightning CSS and a Qt project log viewer.
+ changes. Includes Dart Sass, Lightning CSS, a settings editor and a project log viewer.
 CONTROL
 (
     cd "$tree"
