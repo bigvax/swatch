@@ -1,6 +1,8 @@
 CC ?= cc
 CXX ?= c++
 PKG_CONFIG ?= pkg-config
+NPM ?= npm
+LINUX_NODE ?=
 CXXFLAGS ?= -O2
 CXXFLAGS += -std=c++17 -Wall -Wextra -fPIC
 CFLAGS ?= -O2
@@ -41,16 +43,33 @@ SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/
 HEADERS := src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
+ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 
-.PHONY: all swatch deb clean remove-legacy-icons
+.PHONY: all swatch deb tarball clean remove-legacy-icons autoprefixer-runtime linux-autoprefixer-runtime
 all: swatch
 
-deb: all
+deb: all linux-autoprefixer-runtime
 	./src/package-deb.sh "$(DEB_VERSION)"
 
+tarball: all linux-autoprefixer-runtime
+	bash src/package-tar.sh "$(SWATCH_VERSION)"
+
 swatch: build/swatch remove-legacy-icons
+
+autoprefixer-runtime: build/autoprefixer/runner.cjs build/autoprefixer/modules.files
+
+linux-autoprefixer-runtime: autoprefixer-runtime
+	@test -n "$(LINUX_NODE)" && test -x "$(LINUX_NODE)/bin/node" && test -r "$(LINUX_NODE)/LICENSE" || \
+	    { printf '%s\n' 'Задай LINUX_NODE с путём к распакованному Node.js Linux x64.' >&2; exit 1; }
+	install -m 0755 "$(LINUX_NODE)/bin/node" build/autoprefixer/node
+	install -m 0644 "$(LINUX_NODE)/LICENSE" build/autoprefixer/Node.js-LICENSE.txt
+
+build/autoprefixer/modules.files: build/autoprefixer/node_modules/.package-lock.json
+	cd build && find autoprefixer/node_modules -type f ! -name .package-lock.json | LC_ALL=C sort > autoprefixer/modules.files
+
+build/autoprefixer/node_modules/.package-lock.json: build/autoprefixer/package.json build/autoprefixer/package-lock.json
+	$(NPM) --prefix build/autoprefixer ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 remove-legacy-icons:
 	$(RM) $(LEGACY_ICONS)
@@ -68,7 +87,7 @@ endif
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(LDLIBS)
 
-build/swatch-settings: src/settings.cpp src/settings_protocol.h Makefile
+build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h Makefile
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif
@@ -79,7 +98,7 @@ $(DART_SASS) $(LIGHTNING_LIB): build/%: src/vendor/%
 	mkdir -p $(@D)
 	cp -p $< $@
 
-$(ASSETS): build/%: src/% Makefile
+$(ASSETS) build/autoprefixer/package.json build/autoprefixer/package-lock.json: build/%: src/% Makefile
 	mkdir -p $(@D)
 	cp -p $< $@
 

@@ -4,6 +4,8 @@
 #include <QCommandLineParser>
 #include <QDateTime>
 #include <QFontDatabase>
+#include <QFile>
+#include <QTimer>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QJsonArray>
@@ -28,6 +30,7 @@ namespace {
 constexpr int ErrorRole = Qt::UserRole + 1;
 constexpr int InitialLines = 100;
 constexpr int MaxRows = 5000;
+const QString TimeFormat = QStringLiteral("yyyy-MM-dd HH:mm:ss");
 
 class LogFilter : public QSortFilterProxyModel
 {
@@ -165,6 +168,43 @@ public:
         copyShortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(copyShortcut, &QShortcut::activated, this, [this] { copyRows(); });
 
+#ifdef Q_OS_WIN
+        auto *poll = new QTimer(this);
+        poll->setInterval(350);
+        connect(poll, &QTimer::timeout, this, [this, file, offset = qint64(-1)]() mutable {
+            QFile log(file);
+            if (!log.open(QIODevice::ReadOnly))
+                return;
+            const qint64 end = log.size();
+            if (end == offset)
+                return;
+            if (offset < 0 || end < offset) {
+                // Bound the startup read even when a project has a long-running log.
+                const qint64 start = qMax(qint64(0), end - 256 * 1024);
+                if (!log.seek(start))
+                    return;
+                if (start)
+                    log.readLine();
+                auto recent = log.readAll();
+                int lines = InitialLines;
+                qsizetype begin = recent.size();
+                while (begin > 0 && lines >= 0)
+                    if (recent[--begin] == '\n')
+                        lines--;
+                if (begin > 0)
+                    recent.remove(0, begin + 1);
+                output.clear();
+                consume(output, recent, false);
+            } else {
+                if (!log.seek(offset))
+                    return;
+                consume(output, log.readAll(), false);
+            }
+            offset = log.pos();
+        });
+        poll->start();
+        updateStatus();
+#else
         connect(&reader, &QProcess::readyReadStandardOutput, this, [this] {
             consume(output, reader.readAllStandardOutput(), false);
         });
@@ -197,6 +237,7 @@ public:
             reader.start(QStringLiteral("tail"),
                 {QStringLiteral("-n"), count, QStringLiteral("-F"), QStringLiteral("--"), file});
         }
+#endif
     }
 
     ~LogViewer() override
@@ -250,8 +291,21 @@ private:
 
     void addLine(const QByteArray &line, bool fromStderr)
     {
-        if (!journal || fromStderr) {
+        if (fromStderr) {
             addMessage(QString::fromUtf8(line), {}, fromStderr);
+            return;
+        }
+        if (!journal) {
+            const qsizetype separator = line.indexOf('\t');
+            if (separator >= 0) {
+                const auto timestamp = QDateTime::fromString(QString::fromLatin1(line.first(separator)), Qt::ISODate);
+                if (timestamp.isValid()) {
+                    addMessage(QString::fromUtf8(line.sliced(separator + 1)),
+                               timestamp.toLocalTime().toString(TimeFormat), false);
+                    return;
+                }
+            }
+            addMessage(QString::fromUtf8(line), {}, false);
             return;
         }
         const auto document = QJsonDocument::fromJson(line);
@@ -264,7 +318,7 @@ private:
         auto microseconds = entry.value(QStringLiteral("__REALTIME_TIMESTAMP")).toString().toLongLong(&haveTime);
         QString time;
         if (haveTime)
-            time = QDateTime::fromMSecsSinceEpoch(microseconds / 1000).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+            time = QDateTime::fromMSecsSinceEpoch(microseconds / 1000).toString(TimeFormat);
         bool havePriority = false;
         const int priority = entry.value(QStringLiteral("PRIORITY")).toString().toInt(&havePriority);
         addMessage(journalMessage(entry.value(QStringLiteral("MESSAGE"))), time, havePriority && priority <= 3);
@@ -276,7 +330,7 @@ private:
         static const QRegularExpression errorStart(
             QStringLiteral("^\\s*(?:error\\b|fatal\\b|ошибка\\b)|failed to|permission denied|no such file|не удалось|не запущен"),
             QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption);
-        QString prefix = time.isEmpty() ? QString() : time + QStringLiteral("  ");
+        const QString date = time.isEmpty() ? QStringLiteral("—").leftJustified(TimeFormat.size()) : time;
         for (QString line : message.split(u'\n')) {
             line.remove(ansi);
             if (line.endsWith(u'\r'))
@@ -289,10 +343,9 @@ private:
             const bool continuation = errorContext && (line.front().isSpace() ||
                 line.startsWith(u'╷') || line.startsWith(u'╵') || line.startsWith(u'│'));
             errorContext = priorityError || startsError || continuation;
-            auto *item = new QStandardItem(prefix + line);
+            auto *item = new QStandardItem(QStringLiteral("%1  %2  %3").arg(++lineNumber, 5).arg(date, line));
             item->setData(errorContext, ErrorRole);
             records.appendRow(item);
-            prefix.clear();
         }
     }
 
@@ -327,6 +380,7 @@ private:
     }
 
     const bool journal;
+    qint64 lineNumber = 0;
     bool following = true, changing = false, reading = true, errorContext = false;
     QByteArray output, diagnostics;
     QStandardItemModel records;

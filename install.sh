@@ -75,6 +75,7 @@ remove_installation() {
         printf 'Swatch не установлен в %s\n' "$prefix"
         return
     fi
+    swatch_remove_modules "$runtime"
     for path in "${swatch_files[@]}" "${swatch_legacy_files[@]}"; do
         if [[ ! -d $runtime/$path || -L $runtime/$path ]]; then
             rm -f -- "$runtime/$path"
@@ -122,6 +123,8 @@ esac
 
 [[ $installed == false ]] || die 'Для установки или обновления запусти install.sh из архива.'
 package=$directory
+swatch_read_modules "$package/build"
+package_modules=("${swatch_modules[@]}")
 
 package_file() {
     mode=644
@@ -129,14 +132,14 @@ package_file() {
         install.sh) source_file="$package/$1"; mode=755 ;;
         install-common.sh) source_file="$package/src/$1" ;;
         doc/*) source_file="$package/$1" ;;
-        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart)
+        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node)
             source_file="$package/build/$1"; mode=755 ;;
         *) source_file="$package/build/$1" ;;
     esac
 }
 
 # Проверяем комплект до любых изменений в каталоге назначения.
-for path in "${swatch_files[@]}"; do
+for path in "${swatch_files[@]}" "${package_modules[@]}"; do
     package_file "$path"
     [[ -f $source_file && -r $source_file ]] ||
         die "Файл не найден: $source_file. Распакуй архив полностью или выполни make."
@@ -192,6 +195,7 @@ mkdir -- "$stage/runtime"
 if [[ -d $runtime ]]; then
     cp -a -- "$runtime/." "$stage/runtime/"
 fi
+swatch_remove_modules "$stage/runtime"
 for path in "${swatch_legacy_files[@]}"; do
     if [[ ! -d $stage/runtime/$path || -L $stage/runtime/$path ]]; then
         rm -f -- "$stage/runtime/$path"
@@ -200,7 +204,7 @@ done
 for dir in "${swatch_legacy_dirs[@]}"; do
     rmdir -- "$stage/runtime/$dir" 2>/dev/null || true
 done
-for path in "${swatch_files[@]}"; do
+for path in "${swatch_files[@]}" "${package_modules[@]}"; do
     package_file "$path"
     # Сначала убираем прежнюю запись, чтобы не писать через ссылку.
     rm -f -- "$stage/runtime/$path"

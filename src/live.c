@@ -1,6 +1,11 @@
 #define _GNU_SOURCE
 #include "live.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
 #include <curl/curl.h>
 #include <event2/buffer.h>
 #include <event2/bufferevent.h>
@@ -8,27 +13,24 @@
 #include <event2/http.h>
 #include <event2/keyvalq_struct.h>
 #include <event2/util.h>
-#include <fcntl.h>
+#include <glib.h>
 #include <inttypes.h>
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/queue.h>
-#include <sys/random.h>
-#include <time.h>
-#include <unistd.h>
+#include <strings.h>
 
 #define LIVE_PATH "/__swatch/"
 #define BUFFER_HIGH (1024U * 1024)
 #define HTML_LIMIT (8U * 1024 * 1024)
+#define INVALID_SIGNAL ((evutil_socket_t)EVUTIL_INVALID_SOCKET)
 
 struct subscription {
     struct live_server *server;
     struct evhttp_request *request;
-    LIST_ENTRY(subscription) link;
+    GList *link;
 };
 
 struct transfer {
@@ -41,7 +43,7 @@ struct transfer {
     long status;
     uint64_t revision;
     bool fresh, decode, html, started, paused;
-    LIST_ENTRY(transfer) link;
+    GList *link;
 };
 
 struct live_server {
@@ -51,12 +53,12 @@ struct live_server {
     CURLM *multi;
     char *upstream, *origin;
     unsigned port;
-    int pipe[2];
-    pthread_t thread;
+    evutil_socket_t signal[2];
+    GThread *thread;
+    bool curl_initialized;
     atomic_int pending;
     uint64_t revision, last_hard;
-    LIST_HEAD(, transfer) transfers;
-    LIST_HEAD(, subscription) subscriptions;
+    GQueue transfers, subscriptions;
 };
 
 static const char client[] =
@@ -116,7 +118,7 @@ static void client_left(struct evhttp_connection *connection, void *argument)
 {
     (void)connection;
     struct subscription *subscription = argument;
-    LIST_REMOVE(subscription, link);
+    g_queue_delete_link(&subscription->server->subscriptions, subscription->link);
     discard_closed_request(subscription->server, subscription->request);
     free(subscription);
 }
@@ -130,7 +132,8 @@ static void subscribe(struct live_server *server, struct evhttp_request *request
     }
     subscription->server = server;
     subscription->request = request;
-    LIST_INSERT_HEAD(&server->subscriptions, subscription, link);
+    g_queue_push_head(&server->subscriptions, subscription);
+    subscription->link = g_queue_peek_head_link(&server->subscriptions);
     evhttp_request_own(request);
     struct evhttp_connection *connection = evhttp_request_get_connection(request);
     evhttp_connection_set_closecb(connection, client_left, subscription);
@@ -152,9 +155,8 @@ static void pulse(evutil_socket_t fd, short flags, void *argument)
     (void)fd;
     (void)flags;
     struct live_server *server = argument;
-    struct subscription *subscription;
-    LIST_FOREACH(subscription, &server->subscriptions, link)
-        send_event(subscription, ": Swatch\n\n");
+    for (GList *node = server->subscriptions.head; node; node = node->next)
+        send_event(node->data, ": Swatch\n\n");
 }
 
 static void wake_up(evutil_socket_t fd, short flags, void *argument)
@@ -162,8 +164,8 @@ static void wake_up(evutil_socket_t fd, short flags, void *argument)
     (void)flags;
     struct live_server *server = argument;
     char buffer[256];
-    ssize_t n;
-    while ((n = read(fd, buffer, sizeof buffer)) > 0)
+    ev_ssize_t n;
+    while ((n = recv(fd, buffer, sizeof buffer, 0)) > 0)
         ;
     if (n == 0) {
         event_base_loopbreak(server->loop);
@@ -175,9 +177,8 @@ static void wake_up(evutil_socket_t fd, short flags, void *argument)
     server->revision++;
     if (pending == RELOAD_HARD)
         server->last_hard = server->revision;
-    struct subscription *subscription;
-    LIST_FOREACH(subscription, &server->subscriptions, link)
-        send_event(subscription, pending == RELOAD_HARD ?
+    for (GList *node = server->subscriptions.head; node; node = node->next)
+        send_event(node->data, pending == RELOAD_HARD ?
                    "event: hard\ndata: reload\n\n" : "event: soft\ndata: reload\n\n");
 }
 
@@ -228,7 +229,7 @@ static const char *const methods[] = {
 
 static void remove_transfer(struct transfer *transfer)
 {
-    LIST_REMOVE(transfer, link);
+    g_queue_delete_link(&transfer->server->transfers, transfer->link);
     if (transfer->easy) {
         curl_multi_remove_handle(transfer->server->multi, transfer->easy);
         curl_easy_cleanup(transfer->easy);
@@ -261,22 +262,17 @@ static size_t receive_header(char *line, size_t size, size_t count, void *argume
     char *colon = memchr(line, ':', length);
     if (!colon)
         return length;
-    char *name = strndup(line, (size_t)(colon - line));
+    char *name = g_strndup(line, (size_t)(colon - line));
     const char *value = colon + 1;
     const char *end = line + length;
     while (value < end && (*value == ' ' || *value == '\t'))
         value++;
     while (end > value && strchr("\r\n \t", end[-1]))
         end--;
-    char *copy = strndup(value, (size_t)(end - value));
-    if (!name || !copy) {
-        free(name);
-        free(copy);
-        return 0;
-    }
+    char *copy = g_strndup(value, (size_t)(end - value));
     evhttp_add_header(&transfer->response, name, copy);
-    free(name);
-    free(copy);
+    g_free(name);
+    g_free(copy);
     return length;
 }
 
@@ -285,8 +281,7 @@ static void response_headers(struct transfer *transfer, bool changes_body)
     struct evkeyvalq *out = evhttp_request_get_output_headers(transfer->request);
     const char *type = evhttp_find_header(&transfer->response, "Content-Type");
     bool fresh = media_type(type, "text/html") || media_type(type, "text/css");
-    struct evkeyval *header;
-    TAILQ_FOREACH(header, &transfer->response, next) {
+    for (struct evkeyval *header = transfer->response.tqh_first; header; header = header->next.tqe_next) {
         const char *name = header->key, *value = header->value;
         if (hop_header(&transfer->response, name) ||
             (changes_body && (!strcasecmp(name, "Content-Length") ||
@@ -401,8 +396,8 @@ static void perform(evutil_socket_t fd, short flags, void *argument)
     (void)fd;
     (void)flags;
     struct live_server *server = argument;
-    struct transfer *transfer;
-    LIST_FOREACH(transfer, &server->transfers, link) {
+    for (GList *node = server->transfers.head; node; node = node->next) {
+        struct transfer *transfer = node->data;
         if (!transfer->paused)
             continue;
         struct evhttp_connection *connection = evhttp_request_get_connection(transfer->request);
@@ -422,7 +417,7 @@ static void perform(evutil_socket_t fd, short flags, void *argument)
             complete(finished, message->data.result);
         }
     }
-    if (!LIST_EMPTY(&server->transfers)) {
+    if (!g_queue_is_empty(&server->transfers)) {
         const struct timeval delay = {.tv_usec = 15000};
         evtimer_add(server->timer, &delay);
     }
@@ -455,8 +450,7 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
     char address[64], localhost[64];
     snprintf(address, sizeof address, "http://127.0.0.1:%u", transfer->server->port);
     snprintf(localhost, sizeof localhost, "http://localhost:%u", transfer->server->port);
-    struct evkeyval *header;
-    TAILQ_FOREACH(header, incoming, next) {
+    for (struct evkeyval *header = incoming->tqh_first; header; header = header->next.tqe_next) {
         const char *name = header->key, *value = header->value;
         if (hop_header(incoming, name) || !strcasecmp(name, "Host") ||
             !strcasecmp(name, "Content-Length") || !strcasecmp(name, "Accept-Encoding") ||
@@ -495,8 +489,9 @@ static void proxy(struct live_server *server, struct evhttp_request *request, co
     transfer->revision = server->revision;
     transfer->easy = curl_easy_init();
     transfer->body = evbuffer_new();
-    TAILQ_INIT(&transfer->response);
-    LIST_INSERT_HEAD(&server->transfers, transfer, link);
+    transfer->response.tqh_last = &transfer->response.tqh_first;
+    g_queue_push_head(&server->transfers, transfer);
+    transfer->link = g_queue_peek_head_link(&server->transfers);
     char *url = NULL;
     if (!transfer->easy || !transfer->body ||
         asprintf(&url, "%s%s", server->upstream, uri) < 0 || !forward_headers(transfer, uri))
@@ -588,8 +583,8 @@ static void incoming(struct evhttp_request *request, void *argument)
 
 static void destroy(struct live_server *server)
 {
-    while (!LIST_EMPTY(&server->subscriptions)) {
-        struct subscription *subscription = LIST_FIRST(&server->subscriptions);
+    struct subscription *subscription;
+    while ((subscription = g_queue_pop_head(&server->subscriptions))) {
         struct evhttp_request *request = subscription->request;
         struct evhttp_connection *connection = evhttp_request_get_connection(request);
         if (connection) {
@@ -597,11 +592,10 @@ static void destroy(struct live_server *server)
             evhttp_connection_free(connection);
         }
         evhttp_request_free(request);
-        LIST_REMOVE(subscription, link);
         free(subscription);
     }
-    while (!LIST_EMPTY(&server->transfers)) {
-        struct transfer *transfer = LIST_FIRST(&server->transfers);
+    while (!g_queue_is_empty(&server->transfers)) {
+        struct transfer *transfer = g_queue_peek_head(&server->transfers);
         struct evhttp_connection *connection = evhttp_request_get_connection(transfer->request);
         if (connection) {
             evhttp_connection_set_closecb(connection, NULL, NULL);
@@ -622,12 +616,13 @@ static void destroy(struct live_server *server)
         event_base_free(server->loop);
     if (server->multi)
         curl_multi_cleanup(server->multi);
-    curl_global_cleanup();
-    if (server->pipe[0] >= 0)
-        close(server->pipe[0]);
-    if (server->pipe[1] >= 0)
-        close(server->pipe[1]);
-    free(server->origin);
+    if (server->signal[0] != INVALID_SIGNAL)
+        evutil_closesocket(server->signal[0]);
+    if (server->signal[1] != INVALID_SIGNAL)
+        evutil_closesocket(server->signal[1]);
+    if (server->curl_initialized)
+        curl_global_cleanup();
+    g_free(server->origin);
     free(server->upstream);
     free(server);
 }
@@ -644,26 +639,31 @@ struct live_server *live_start(const char *upstream, unsigned port)
     struct live_server *server = calloc(1, sizeof *server);
     if (!server)
         return NULL;
-    server->pipe[0] = server->pipe[1] = -1;
+    server->signal[0] = server->signal[1] = INVALID_SIGNAL;
     atomic_init(&server->pending, RELOAD_NONE);
     uint32_t random;
-    if (getrandom(&random, sizeof random, GRND_NONBLOCK) != sizeof random)
-        random = (uint32_t)time(NULL);
+    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
+        goto error;
+    server->curl_initialized = true;
+    evutil_secure_rng_get_bytes(&random, sizeof random);
     server->revision = ((uint64_t)random << 24) | 1;
     server->last_hard = server->revision;
     server->upstream = strdup(upstream);
     const char *path = strchr(strstr(upstream, "://") + 3, '/');
-    server->origin = path ? strndup(upstream, (size_t)(path - upstream)) : strdup(upstream);
+    server->origin = path ? g_strndup(upstream, (size_t)(path - upstream)) : g_strdup(upstream);
     server->port = port;
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK || !server->origin || !server->upstream ||
-        pipe2(server->pipe, O_NONBLOCK | O_CLOEXEC) < 0)
+    if (!server->upstream || evutil_socketpair(AF_UNIX, SOCK_STREAM, 0, server->signal) < 0 ||
+        evutil_make_socket_nonblocking(server->signal[0]) < 0 ||
+        evutil_make_socket_nonblocking(server->signal[1]) < 0 ||
+        evutil_make_socket_closeonexec(server->signal[0]) < 0 ||
+        evutil_make_socket_closeonexec(server->signal[1]) < 0)
         goto error;
     server->multi = curl_multi_init();
     server->loop = event_base_new();
     if (!server->multi || !server->loop)
         goto error;
     server->http = evhttp_new(server->loop);
-    server->wake = event_new(server->loop, server->pipe[0], EV_READ | EV_PERSIST, wake_up, server);
+    server->wake = event_new(server->loop, server->signal[0], EV_READ | EV_PERSIST, wake_up, server);
     server->timer = evtimer_new(server->loop, perform, server);
     server->heartbeat = event_new(server->loop, -1, EV_PERSIST, pulse, server);
     if (!server->http || !server->wake || !server->timer || !server->heartbeat)
@@ -677,10 +677,11 @@ struct live_server *live_start(const char *upstream, unsigned port)
         goto error;
     }
     const struct timeval interval = {.tv_sec = 15};
-    if (event_add(server->wake, NULL) < 0 || event_add(server->heartbeat, &interval) < 0 ||
-        pthread_create(&server->thread, NULL, serve, server) != 0)
+    if (event_add(server->wake, NULL) < 0 || event_add(server->heartbeat, &interval) < 0)
         goto error;
-    printf("Live reload: http://localhost:%u → %s\n", port, upstream);
+    server->thread = g_thread_try_new("swatch-live", serve, server, NULL);
+    if (!server->thread)
+        goto error;
     return server;
 
 error:
@@ -693,7 +694,7 @@ void live_notify(struct live_server *server, enum reload_kind kind)
     int pending = atomic_load(&server->pending), requested = kind;
     while (pending < requested && !atomic_compare_exchange_weak(&server->pending, &pending, requested))
         ;
-    ssize_t written = write(server->pipe[1], "!", 1);
+    ev_ssize_t written = send(server->signal[1], "!", 1, 0);
     (void)written;
 }
 
@@ -701,8 +702,8 @@ void live_stop(struct live_server *server)
 {
     if (!server)
         return;
-    close(server->pipe[1]);
-    server->pipe[1] = -1;
-    pthread_join(server->thread, NULL);
+    evutil_closesocket(server->signal[1]);
+    server->signal[1] = INVALID_SIGNAL;
+    g_thread_join(server->thread);
     destroy(server);
 }

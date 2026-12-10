@@ -1,6 +1,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -21,7 +22,6 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QResizeEvent>
-#include <QRegularExpression>
 #include <QScrollArea>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -31,12 +31,17 @@
 
 #include <json-c/json.h>
 #include <memory>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include "settings_protocol.h"
+#include "settings_json.h"
 
 namespace {
 
-using Json = std::unique_ptr<json_object, decltype(&json_object_put)>;
+using namespace swatch;
 
 QString settingsIconPath(const QString &name)
 {
@@ -51,20 +56,6 @@ QString settingsIconPath(const QString &name)
 QIcon settingsIcon(const QString &name)
 {
     return QIcon(settingsIconPath(name));
-}
-
-json_object *member(json_object *object, const char *key)
-{
-    json_object *value = nullptr;
-    json_object_object_get_ex(object, key, &value);
-    return value;
-}
-
-QString stringValue(json_object *value, const QString &fallback = {})
-{
-    return json_object_is_type(value, json_type_string)
-        ? QString::fromUtf8(json_object_get_string(value), json_object_get_string_len(value))
-        : fallback;
 }
 
 json_object *jsonString(const QString &value)
@@ -91,17 +82,6 @@ json_object *jsonList(const QPlainTextEdit *field)
     return array;
 }
 
-Json parseConfig(const QByteArray &bytes)
-{
-    std::unique_ptr<json_tokener, decltype(&json_tokener_free)> parser(json_tokener_new(), json_tokener_free);
-    Json result(json_tokener_parse_ex(parser.get(), bytes.constData(), bytes.size() + 1), json_object_put);
-    const auto end = json_tokener_get_parse_end(parser.get());
-    if (json_tokener_get_error(parser.get()) != json_tokener_success
-        || (end < size_t(bytes.size()) && !bytes.mid(end).trimmed().isEmpty()))
-        result.reset();
-    return result;
-}
-
 QLabel *browserLink()
 {
     auto *label = new QLabel;
@@ -121,21 +101,6 @@ void setBrowserLink(QLabel *label, const QUrl &url, const QString &iconName)
         : QStringLiteral("<a href=\"%1\">%2&nbsp;<img src=\"%3\" width=\"14\" height=\"14\"></a>")
             .arg(url.toString(QUrl::FullyEncoded).toHtmlEscaped(), url.toDisplayString().toHtmlEscaped(),
                  icon.toString(QUrl::FullyEncoded).toHtmlEscaped()));
-}
-
-QUrl sourceSiteUrl(QString input, const QString &project)
-{
-    if (input.contains("{name}")) {
-        static const QRegularExpression hostname(QStringLiteral(R"(\A[A-Za-z0-9.-]+\z)"));
-        if (!hostname.match(project).hasMatch())
-            return {};
-        input.replace("{name}", project);
-    }
-    const QUrl url(input, QUrl::StrictMode);
-    if (!url.isValid() || (url.scheme() != "http" && url.scheme() != "https") || url.host().isEmpty()
-        || url.authority().contains('@') || url.hasQuery() || url.hasFragment() || url.port() == 0)
-        return {};
-    return url;
 }
 
 class SettingsPage : public QScrollArea
@@ -173,11 +138,98 @@ private:
     const int extraSpacing;
 };
 
+QByteArray readSettingsFile(const QString &path, QString &error)
+{
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray bytes = file.readAll();
+        if (file.error() == QFileDevice::NoError)
+            return bytes;
+    }
+    error = file.errorString();
+    return {};
+}
+
+#ifdef Q_OS_WIN
+// Some shared directories permit writing to an existing file but not replacing it.
+bool writeExistingSettings(const QString &path, const QByteArray &original, const QByteArray &bytes, QString &error)
+{
+    const QString filename = QDir::toNativeSeparators(path);
+    HANDLE handle = CreateFileW(reinterpret_cast<LPCWSTR>(filename.utf16()), GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        error = QStringLiteral("Не удалось открыть существующий файл для записи (код Windows %1).").arg(GetLastError());
+        return false;
+    }
+    const int descriptor = _open_osfhandle(reinterpret_cast<intptr_t>(handle), _O_RDWR | _O_BINARY);
+    if (descriptor < 0) {
+        CloseHandle(handle);
+        error = "Не удалось получить доступ к открытому файлу настроек.";
+        return false;
+    }
+    QFile file;
+    if (!file.open(descriptor, QIODevice::ReadWrite | QIODevice::Unbuffered, QFileDevice::AutoCloseHandle)) {
+        _close(descriptor);
+        error = file.errorString();
+        return false;
+    }
+    if (file.readAll() != original || file.error() != QFileDevice::NoError) {
+        error = "Файл изменился или его не удалось прочитать. Открой настройки заново.";
+        return false;
+    }
+
+    const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + "/backups";
+    QTemporaryFile backup(QDir(folder).filePath("swatch-XXXXXX.json"));
+    if (!QDir().mkpath(folder) || !backup.open() || backup.write(original) != original.size() || !backup.flush()) {
+        error = "Не удалось сохранить резервную копию настроек в " + QDir::toNativeSeparators(folder);
+        return false;
+    }
+    backup.setAutoRemove(false);
+    backup.close();
+
+    const auto overwrite = [&](const QByteArray &content) {
+        return file.seek(0) && file.write(content) == content.size()
+            && file.resize(content.size()) && file.flush() && FlushFileBuffers(handle);
+    };
+    if (overwrite(bytes))
+        return true;
+    overwrite(original);
+    error = "Не удалось записать настройки. Резервная копия: " + QDir::toNativeSeparators(backup.fileName());
+    return false;
+}
+#endif
+
+bool runSettingsCommand(const QStringList &args, const QString &fallback, QString &error)
+{
+    QProcess validator;
+    hideConsoleWindow(validator);
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("SWATCH_SERVICE_PROJECT", fallback);
+    validator.setProcessEnvironment(environment);
+    validator.start(applicationFile("swatch"), args);
+    if (!validator.waitForFinished(5000)) {
+        if (validator.state() != QProcess::NotRunning) {
+            validator.kill();
+            validator.waitForFinished();
+        }
+        error = "Не удалось проверить настройки Swatch.";
+        return false;
+    }
+    if (validator.exitStatus() == QProcess::NormalExit && validator.exitCode() == 0)
+        return true;
+    error = QString::fromUtf8(validator.readAllStandardError()).trimmed();
+    if (error.isEmpty())
+        error = "Проверка настроек завершилась с ошибкой.";
+    return false;
+}
+
 class SettingsDialog : public QDialog
 {
 public:
-    SettingsDialog(const QString &path, const QString &fallback, const QByteArray &bytes, json_object *config, bool creating = false)
-        : path(path), fallback(fallback), original(bytes), creating(creating), baseline(nullptr, json_object_put)
+    SettingsDialog(const QString &path, const QString &fallback, const QByteArray &bytes, json_object *config,
+                   bool creating = false, const QString &replaceDigest = {})
+        : path(path), fallback(fallback), original(bytes), creating(creating), replaceDigest(replaceDigest),
+          baseline(nullptr, json_object_put)
     {
         const QString project = stringValue(member(config, "name"), fallback);
         setWindowTitle((creating ? QString("Новый проект Swatch — %1") : QString("Настройки Swatch — %1")).arg(project));
@@ -187,11 +239,14 @@ public:
         layout->addWidget(tabs, 1);
 
         auto *build = page(tabs, "Сборка SCSS", "code-context", true);
-        if (creating)
-            build->addRow("Каталог проекта", new QLabel(QDir::toNativeSeparators(QFileInfo(path).absolutePath())));
         name = new QLineEdit(stringValue(member(config, "name")));
         name->setPlaceholderText(fallback);
         build->addRow("Имя проекта", name);
+        projectRoot = directoryField(build, "Основная папка проекта",
+            stringValue(member(config, "projectRoot"), QDir::toNativeSeparators(QFileInfo(path).absolutePath())), true);
+        projectRoot->setToolTip("Папка, от которой отсчитываются относительные пути SCSS, CSS и Live Reload.");
+        description = new QLineEdit(stringValue(member(config, "description")));
+        build->addRow("Описание проекта", description);
         watch = directoryField(build, "Папка SCSS", stringValue(member(config, "watch")));
 
         targets = new QTableWidget(0, 2);
@@ -329,24 +384,17 @@ public:
         auto *postprocess = page(tabs, "Постобработка", "view-filter");
         auto *lightningValue = member(config, "lightningCss");
         auto *autoprefixerValue = member(config, "autoprefixer");
-        const auto enabled = [](json_object *option) {
-            return json_object_is_type(option, json_type_object) || json_object_get_boolean(option);
-        };
         processor = new QComboBox;
         processor->addItem("Без постобработки", "none");
         processor->addItem("Lightning CSS", "lightning");
-        processor->addItem("Autoprefixer (пока недоступен)", "autoprefixer");
-        const QString selected = stringValue(member(config, "cssProcessor"),
-            enabled(lightningValue) ? "lightning" : enabled(autoprefixerValue) ? "autoprefixer" : "none");
-        processor->setCurrentIndex(qMax(0, processor->findData(selected)));
+        processor->addItem("Autoprefixer", "autoprefixer");
+        processor->setCurrentIndex(qMax(0, processor->findData(cssProcessor(config))));
         postprocess->addRow("Обработчик", processor);
 
         browsers = listField(postprocess, "Browserslist", listText(member(lightningValue, "browsers")));
         browsers->setPlaceholderText("По умолчанию — последние две версии браузеров");
-        auto *pending = new QLabel("Autoprefixer пока недоступен. Эти параметры сохраняются на будущее. Сейчас CSS собирается без постобработки.");
-        pending->setWordWrap(true);
-        postprocess->addRow(pending);
         autoBrowsers = listField(postprocess, "Browserslist", listText(member(autoprefixerValue, "browsers")));
+        autoBrowsers->setPlaceholderText("По умолчанию — запрос Browserslist defaults");
         flexbox = new QComboBox;
         flexbox->addItems({"Добавлять все нужные префиксы", "Кроме синтаксиса 2009 года", "Отключить"});
         auto *flexValue = member(autoprefixerValue, "flexbox");
@@ -355,17 +403,19 @@ public:
         postprocess->addRow("Flexbox", flexbox);
         grid = new QComboBox;
         grid->addItems({"Отключить", "Включить без авторазмещения", "Включить с авторазмещением"});
-        const QString gridValue = stringValue(member(autoprefixerValue, "grid"));
-        grid->setCurrentIndex(gridValue == "autoplace" ? 2 : gridValue == "no-autoplace" ? 1 : 0);
+        auto *gridOption = member(autoprefixerValue, "grid");
+        const QString gridValue = stringValue(gridOption);
+        const bool noAutoplace = gridValue == "no-autoplace" ||
+            (json_object_is_type(gridOption, json_type_boolean) && json_object_get_boolean(gridOption));
+        grid->setCurrentIndex(gridValue == "autoplace" ? 2 : noAutoplace ? 1 : 0);
         postprocess->addRow("Grid для IE", grid);
         auto *removeValue = member(autoprefixerValue, "remove");
         removePrefixes = checkbox(postprocess, "Удалять устаревшие префиксы",
                                   !removeValue || json_object_get_boolean(removeValue));
-        const auto showProcessorOptions = [this, postprocess, pending] {
+        const auto showProcessorOptions = [this, postprocess] {
             const QString selected = processor->currentData().toString();
             const bool showAutoprefixer = selected == "autoprefixer";
             postprocess->setRowVisible(browsers, selected == "lightning");
-            postprocess->setRowVisible(pending, showAutoprefixer);
             postprocess->setRowVisible(autoBrowsers, showAutoprefixer);
             postprocess->setRowVisible(flexbox, showAutoprefixer);
             postprocess->setRowVisible(grid, showAutoprefixer);
@@ -384,7 +434,7 @@ public:
             auto *newProject = new QPushButton(settingsIcon("folder-new"), "Новый проект…");
             buttons->addWidget(newProject);
             connect(newProject, &QPushButton::clicked, this, [this] {
-                if (!QProcess::startDetached(QCoreApplication::applicationDirPath() + "/swatch", {"--new-project"},
+                if (!QProcess::startDetached(applicationFile("swatch"), {"--new-project"},
                                              QFileInfo(this->path).absolutePath()))
                     showError("Не удалось открыть мастер создания проекта.");
             });
@@ -414,7 +464,13 @@ private:
         return scroll->form;
     }
 
-    QLineEdit *directoryField(QFormLayout *form, const QString &label, const QString &value)
+    QDir projectDirectory() const
+    {
+        const auto base = QFileInfo(path).dir();
+        return QDir(base.absoluteFilePath(QDir::fromNativeSeparators(projectRoot->text())));
+    }
+
+    QLineEdit *directoryField(QFormLayout *form, const QString &label, const QString &value, bool root = false)
     {
         auto *field = new QLineEdit(value);
         auto *button = new QPushButton(settingsIcon("folder-open"), "Обзор…");
@@ -422,15 +478,15 @@ private:
         row->addWidget(field, 1);
         row->addWidget(button);
         form->addRow(label, row);
-        connect(button, &QPushButton::clicked, this, [this, field] {
-            const QDir project = QFileInfo(path).dir();
-            QString start = project.absoluteFilePath(field->text());
+        connect(button, &QPushButton::clicked, this, [this, field, root] {
+            const QDir project = root ? QFileInfo(path).dir() : projectDirectory();
+            QString start = project.absoluteFilePath(QDir::fromNativeSeparators(field->text()));
             if (!QFileInfo(start).isDir())
                 start = project.absolutePath();
             const QString chosen = QFileDialog::getExistingDirectory(this, "Выбрать папку", start);
             if (!chosen.isEmpty()) {
                 const QString relative = project.relativeFilePath(chosen);
-                field->setText(relative == ".." || relative.startsWith("../") ? chosen : relative);
+                field->setText(root || relative == ".." || relative.startsWith("../") ? chosen : relative);
             }
         });
         return field;
@@ -464,7 +520,7 @@ private:
     void chooseTarget(bool output)
     {
         int row = targets->currentRow();
-        const QDir project = QFileInfo(path).dir();
+        const QDir project = projectDirectory();
         QString start = project.absolutePath();
         if (row >= 0)
             start = project.absoluteFilePath(targets->item(row, output ? 1 : 0)->text());
@@ -493,6 +549,8 @@ private:
         Json config(json_object_new_object(), json_object_put);
         auto *obj = config.get();
         json_object_object_add(obj, "name", jsonString(name->text()));
+        json_object_object_add(obj, "projectRoot", jsonString(projectRoot->text().isEmpty() ? "." : projectRoot->text()));
+        json_object_object_add(obj, "description", jsonString(description->text()));
         json_object_object_add(obj, "watch", jsonString(watch->text()));
         json_object_object_add(obj, "style", jsonString(style->currentIndex() ? "compressed" : "expanded"));
         json_object_object_add(obj, "cssIndent", jsonString(indent->currentData().toString()));
@@ -548,34 +606,36 @@ private:
     bool check(const QByteArray &bytes)
     {
         const QDir directory = QFileInfo(path).dir();
-        QTemporaryFile candidate(directory.filePath(".swatch-settings-XXXXXX"));
+        QDir candidateDirectory = directory;
+#ifdef Q_OS_WIN
+        if (!creating)
+            candidateDirectory = QDir::temp();
+#endif
+        QTemporaryFile candidate(candidateDirectory.filePath(".swatch-settings-XXXXXX"));
         if (!candidate.open() || candidate.write(bytes) != bytes.size() || !candidate.flush()) {
-            showError(candidate.errorString());
+            showError("Не удалось создать временный файл для проверки в "
+                      + QDir::toNativeSeparators(candidateDirectory.absolutePath()) + "\n" + candidate.errorString());
             return false;
         }
 
-        QProcess validator;
-        auto environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("SWATCH_SERVICE_PROJECT", fallback);
-        validator.setProcessEnvironment(environment);
-        const QStringList args = creating
-            ? QStringList{"--init", "--config", candidate.fileName(), "--", fallback, directory.absolutePath()}
-            : QStringList{"--check-config", "--config", candidate.fileName()};
-        validator.start(QCoreApplication::applicationDirPath() + "/swatch", args);
-        if (!validator.waitForFinished(5000)) {
-            if (validator.state() != QProcess::NotRunning) {
-                validator.kill();
-                validator.waitForFinished();
-            }
-            showError("Не удалось проверить настройки Swatch.");
-            return false;
+        candidate.close();
+        QStringList args;
+        if (creating) {
+            args << "--init" << "--config" << candidate.fileName();
+            if (!replaceDigest.isEmpty())
+                args << "--replace-config" << replaceDigest;
+            args << "--" << fallback << directory.absolutePath();
+        } else {
+            args << "--check-config" << "--config" << candidate.fileName();
+#ifdef Q_OS_WIN
+            args << "--project-dir" << directory.absolutePath();
+#endif
         }
-        if (validator.exitStatus() != QProcess::NormalExit || validator.exitCode() != 0) {
-            const QString error = QString::fromUtf8(validator.readAllStandardError()).trimmed();
-            showError(error.isEmpty() ? "Проверка настроек завершилась с ошибкой." : error);
-            return false;
-        }
-        return true;
+        QString error;
+        if (runSettingsCommand(args, fallback, error))
+            return true;
+        showError(error);
+        return false;
     }
 
     void save(bool restart = false)
@@ -622,25 +682,41 @@ private:
             return;
         }
 
-        QLockFile lock(path + ".swatch-lock");
-        if (!lock.tryLock()) {
+        const QString lockPath = settingsLockPath(path);
+        QLockFile lock(lockPath);
+        if (lockPath.isEmpty() || !lock.tryLock()) {
             showError("Не удалось заблокировать файл настроек для записи. Проверь права доступа или повтори попытку.");
             return;
         }
-        QFile current(path);
-        if (!current.open(QIODevice::ReadOnly)) {
-            showError(current.errorString());
+        QString readError;
+        const QByteArray currentBytes = readSettingsFile(path, readError);
+        if (!readError.isEmpty()) {
+            showError("Не удалось прочитать " + QDir::toNativeSeparators(path) + "\n" + readError);
             return;
         }
-        const QByteArray currentBytes = current.readAll();
-        if (current.error() != QFileDevice::NoError || currentBytes != original || QFileInfo(path).isSymLink()) {
+        if (currentBytes != original || QFileInfo(path).isSymLink()) {
             showError("Файл настроек изменился. Открой настройки заново.");
             return;
         }
         if (changed) {
-            QSaveFile file(path);
-            if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
-                showError(file.errorString());
+            // Close the atomic writer before trying the existing file.
+            QString error;
+            {
+                QSaveFile file(path);
+                if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+                    error = file.errorString();
+            }
+#ifdef Q_OS_WIN
+            if (!error.isEmpty()) {
+                QString fallbackError;
+                if (writeExistingSettings(path, original, bytes, fallbackError))
+                    error.clear();
+                else
+                    error += "\n" + fallbackError;
+            }
+#endif
+            if (!error.isEmpty()) {
+                showError("Не удалось сохранить " + QDir::toNativeSeparators(path) + "\n" + error);
                 return;
             }
         }
@@ -651,8 +727,9 @@ private:
     const QString fallback;
     const QByteArray original;
     const bool creating;
+    const QString replaceDigest;
     Json baseline;
-    QLineEdit *name, *watch, *proxy, *liveWatch;
+    QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch;
     QTableWidget *targets;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
     QCheckBox *sourceMap, *live, *notifications, *tray, *removePrefixes;
@@ -663,10 +740,11 @@ private:
 void restartRunning(const QString &path, const QString &fallback)
 {
     QProcess restart;
+    hideConsoleWindow(restart);
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("SWATCH_SERVICE_PROJECT", fallback);
     restart.setProcessEnvironment(environment);
-    restart.start(QCoreApplication::applicationDirPath() + "/swatch", {"--restart-running", "--config", path});
+    restart.start(applicationFile("swatch"), {"--restart-running", "--config", path});
     if (restart.waitForFinished(30000) && restart.exitStatus() == QProcess::NormalExit && restart.exitCode() == 0)
         return;
 
@@ -709,7 +787,8 @@ void newProject()
     buttons->button(QDialogButtonBox::Cancel)->setIcon(settingsIcon("dialog-cancel"));
     form->addRow(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &wizard, &QDialog::reject);
-    QString path, name;
+    QString path, name, replaceDigest;
+    bool imported = false;
     QObject::connect(buttons, &QDialogButtonBox::accepted, &wizard, [&] {
         name = alias->text().trimmed();
         const QFileInfo selected(folder->text());
@@ -718,14 +797,47 @@ void newProject()
             return;
         }
         path = QDir(selected.canonicalFilePath()).filePath("swatch.json");
+        replaceDigest.clear();
         if (QFileInfo(path).exists() || QFileInfo(path).isSymLink()) {
+#ifdef Q_OS_WIN
+            QMessageBox question(QMessageBox::Question, wizard.windowTitle(),
+                                 "В этом каталоге уже есть swatch.json.", QMessageBox::Cancel, &wizard);
+            question.setInformativeText("Можно использовать прежние настройки или создать новые. При замене Swatch сохранит копию старого файла.");
+            auto *use = question.addButton("Использовать существующий", QMessageBox::AcceptRole);
+            auto *create = question.addButton("Создать новый", QMessageBox::ActionRole);
+            question.button(QMessageBox::Cancel)->setText("Отмена");
+            question.setDefaultButton(use);
+            question.exec();
+            if (question.clickedButton() == use) {
+                QString error;
+                if (!runSettingsCommand({"--init", "--use-existing", "--", name, QFileInfo(path).absolutePath()}, name, error)) {
+                    QMessageBox::warning(&wizard, wizard.windowTitle(), error);
+                    return;
+                }
+                imported = true;
+            } else if (question.clickedButton() == create) {
+                QFile current(path);
+                if (!current.open(QIODevice::ReadOnly)) {
+                    QMessageBox::warning(&wizard, wizard.windowTitle(), current.errorString());
+                    return;
+                }
+                replaceDigest = QString::fromLatin1(QCryptographicHash::hash(current.readAll(), QCryptographicHash::Sha256).toHex());
+            } else {
+                return;
+            }
+#else
             QMessageBox::warning(&wizard, wizard.windowTitle(), "В этом каталоге уже есть swatch.json.");
             return;
+#endif
         }
         wizard.accept();
     });
     if (wizard.exec() != QDialog::Accepted)
         return;
+    if (imported) {
+        QMessageBox::information(nullptr, wizard.windowTitle(), "Проект добавлен с существующими настройками.");
+        return;
+    }
 
     QFile file(QCoreApplication::applicationDirPath() + "/swatch.default.json");
     const auto config = file.open(QIODevice::ReadOnly) ? parseConfig(file.readAll()) : Json(nullptr, json_object_put);
@@ -744,7 +856,7 @@ void newProject()
         json_object_object_add(obj, "targets", targets);
     }
     const QByteArray defaults(json_object_to_json_string_ext(obj, JSON_C_TO_STRING_PLAIN));
-    SettingsDialog dialog(path, name, defaults, obj, true);
+    SettingsDialog dialog(path, name, defaults, obj, true, replaceDigest);
     if (dialog.exec() == QDialog::Accepted)
         QMessageBox::information(nullptr, wizard.windowTitle(), "Проект создан и добавлен в список Swatch.");
 }
@@ -753,30 +865,38 @@ void newProject()
 
 int main(int argc, char **argv)
 {
-    const bool creating = argc == 2 && QByteArray(argv[1]) == "--new-project";
-    const bool fromTray = argc == 4 && QByteArray(argv[3]) == "--from-tray";
-    if (!creating && argc != 3 && !fromTray)
-        return 1;
-    const QString path = creating ? QString() : QFileInfo(QFile::decodeName(argv[1])).canonicalFilePath();
-    const QString fallback = creating ? QString() : QString::fromUtf8(argv[2]);
+#ifdef Q_OS_WIN
+    QApplication app(argc, argv);
+    const QStringList arguments = app.arguments();
+#else
+    QStringList arguments;
+    for (int i = 0; i < argc; i++)
+        arguments << QFile::decodeName(argv[i]);
     int qtArgc = 1;
     char *qtArgs[] = {argv[0], nullptr};
     QApplication app(qtArgc, qtArgs);
+#endif
+    const bool creating = arguments.size() == 2 && arguments[1] == "--new-project";
+    const bool fromTray = arguments.size() == 4 && arguments[3] == "--from-tray";
+    if (!creating && arguments.size() != 3 && !fromTray)
+        return 1;
+    const QString path = creating ? QString() : QFileInfo(arguments[1]).canonicalFilePath();
+    const QString fallback = creating ? QString() : arguments[2];
     app.setApplicationName("Swatch");
     app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
     if (creating) {
         newProject();
         return 0;
     }
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        QMessageBox::warning(nullptr, "Настройки Swatch", "Не удалось открыть файл настроек.");
-        return 0;
-    }
-    const QByteArray bytes = file.readAll();
+    QString readError;
+    const QByteArray bytes = readSettingsFile(path, readError);
     const Json config = parseConfig(bytes);
-    if (file.error() != QFileDevice::NoError || !json_object_is_type(config.get(), json_type_object)) {
-        QMessageBox::warning(nullptr, "Настройки Swatch", "Не удалось прочитать настройки. Проверь файл swatch.json.");
+    if (!readError.isEmpty() || !json_object_is_type(config.get(), json_type_object)) {
+        const QString detail = readError.isEmpty() ? "Проверь формат swatch.json." : readError;
+        QMessageBox warning(QMessageBox::Warning, "Настройки Swatch",
+                            "Не удалось прочитать " + QDir::toNativeSeparators(path) + "\n" + detail);
+        warning.setTextFormat(Qt::PlainText);
+        warning.exec();
         return 0;
     }
     SettingsDialog dialog(path, fallback, bytes, config.get());

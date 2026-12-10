@@ -20,11 +20,14 @@ docs="$tree/usr/share/doc/$package"
 
 install -d -m 0755 "$tree/DEBIAN" "$tree/usr/bin" "$runtime" "$docs"
 # Common file list for the local installer and the system package.
-for path in "${swatch_files[@]}"; do
+swatch_read_modules build
+[[ ${#swatch_modules[@]} -gt 3 && -x build/autoprefixer/node ]] ||
+    die 'Подготовь модули и Node.js командой make linux-autoprefixer-runtime.'
+for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
         install-common.sh|install.sh) ;;
         doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
-        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart)
+        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;
         *) install -D -m 0644 "build/$path" "$runtime/$path" ;;
     esac
@@ -56,7 +59,7 @@ Recommends: libnotify-bin, librsvg2-common, xdg-utils
 Suggests: qt6-wayland, qt6-svg-plugins
 Description: SCSS watcher and live reload proxy
  Watches local Sass projects, compiles CSS and reloads the browser after
- changes. Includes Dart Sass, Lightning CSS, a settings editor and a project log viewer.
+ changes. Includes Dart Sass, Lightning CSS, Autoprefixer, a settings editor and a project log viewer.
 CONTROL
 (
     cd "$tree"

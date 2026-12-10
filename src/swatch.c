@@ -557,6 +557,20 @@ static const char *css_processor(json_object *config)
     return enabled(config, "autoprefixer") ? "autoprefixer" : "none";
 }
 
+static bool run_autoprefixer(json_object *config, char *css, char *map)
+{
+    g_autofree char *script = bundled_path("autoprefixer/runner.cjs");
+    if (!script || access(script, R_OK) != 0) {
+        fputs("Autoprefixer: сценарий обработки не найден. Обнови установку Swatch.\n", stderr);
+        return false;
+    }
+    const char *options = json_object_to_json_string_ext(member(config, "autoprefixer"), JSON_C_TO_STRING_PLAIN);
+    g_autofree char *node = bundled_path("autoprefixer/node");
+    char *args[] = {node && access(node, X_OK) == 0 ? node : "node", script,
+                    css ? "transform" : "check", (char *)options, css, map, NULL};
+    return run(args) == 0;
+}
+
 static bool compile(json_object *config, const char *input, const char *output)
 {
     char *directory = parent(output);
@@ -600,9 +614,12 @@ static bool compile(json_object *config, const char *input, const char *output)
         free(args[4 + i]);
     free(args);
 
-    bool processed = strcmp(css_processor(config), "lightning") == 0;
+    const char *processor = css_processor(config);
+    bool processed = strcmp(processor, "lightning") == 0;
     if (ok && processed)
         ok = lightning_transform(staged, source_map ? staged_map : NULL, compressed);
+    if (ok && strcmp(processor, "autoprefixer") == 0)
+        ok = run_autoprefixer(config, staged, source_map ? staged_map : NULL);
     g_autoptr(json_object) map = ok && source_map ? json_object_from_file(staged_map) : NULL;
     const char *indent = string(config, "cssIndent");
     bool tabs = indent && strcmp(indent, "tabs") == 0;
@@ -1002,7 +1019,9 @@ static bool watch(json_object *config, char *directory, const char *project, str
     struct live_server *server = NULL;
     if (live->proxy && watch_tree(&pages, live->root, live))
         server = live_start(live->proxy, live->port);
-    if (live->proxy && !server) {
+    if (server) {
+        printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
+    } else if (live->proxy) {
         fprintf(stderr, "Live reload не запущен. Наблюдение за SCSS продолжается.\n");
         watcher_close(&pages);
     }
@@ -1080,6 +1099,11 @@ static bool watch(json_object *config, char *directory, const char *project, str
 
 static void validate(json_object *config)
 {
+    const char *project_root = string(config, "projectRoot");
+    if (member(config, "projectRoot") && (!project_root || !*project_root))
+        fail("projectRoot должен содержать путь к основной папке проекта.");
+    if (member(config, "description") && !string(config, "description"))
+        fail("description должен быть строкой.");
     const char *style = string(config, "style");
     if (member(config, "style") && (!style || (strcmp(style, "compressed") && strcmp(style, "expanded"))))
         fail("style должен быть expanded или compressed.");
@@ -1393,17 +1417,27 @@ int main(int argc, char **argv)
     }
     if (lightning)
         puts("Lightning CSS включён.");
-    if (strcmp(processor, "autoprefixer") == 0)
-        fputs("Autoprefixer пока недоступен. CSS будет собран без постобработки.\n", stderr);
+    bool autoprefixer = strcmp(processor, "autoprefixer") == 0;
     char *directory = parent(absolute);
     if (action == INIT) {
         g_autofree char *project_root = realpath(project_dir ?: ".", NULL);
         if (g_strcmp0(project_root, directory) != 0)
             fail("Файл --config для нового проекта должен находиться в его каталоге.");
     }
-    if (chdir(directory) == -1) {
-        perror(directory);
+    const char *configured_root = string(config, "projectRoot") ?: ".";
+    g_autofree char *base = g_path_is_absolute(configured_root) ?
+        g_strdup(configured_root) : g_build_filename(directory, configured_root, NULL);
+    if (chdir(base) == -1) {
+        fprintf(stderr, "Основная папка проекта %s: %s\n", base, strerror(errno));
         return EXIT_FAILURE;
+    }
+    g_autofree char *resolved_base = g_get_current_dir();
+    if (autoprefixer) {
+        if (!once && (action == FOREGROUND || action == CHECK_CONFIG || action == INIT ||
+                      action == START || action == RESTART) && !run_autoprefixer(config, NULL, NULL))
+            return EXIT_FAILURE;
+        if (once || action == FOREGROUND)
+            puts("Autoprefixer включён.");
     }
     char *root = realpath(string(config, "watch"), NULL);
     struct stat info;
@@ -1416,7 +1450,7 @@ int main(int argc, char **argv)
     if (once) {
         result = build(config, project) ? EXIT_SUCCESS : EXIT_FAILURE;
     } else {
-        struct live_settings live = live_settings(config, directory, project);
+        struct live_settings live = live_settings(config, resolved_base, project);
         if (action == CHECK_CONFIG)
             result = EXIT_SUCCESS;
         else if (action == INIT)

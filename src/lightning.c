@@ -1,8 +1,8 @@
-#define _GNU_SOURCE
 #include "lightning.h"
 #include "lightningcss.h"
 
-#include <errno.h>
+#include <glib.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,33 +21,20 @@ static bool configure_browsers(json_object *browsers)
         fputs("lightningCss.browsers должен быть непустым массивом строк Browserslist.\n", stderr);
         return false;
     }
-    char *query = NULL;
-    size_t length = 0;
-    FILE *buffer = open_memstream(&query, &length);
-    if (!buffer) {
-        perror("Lightning CSS");
-        return false;
-    }
-    bool ok = true;
+    g_autoptr(GString) query = g_string_new(NULL);
     for (size_t i = 0; i < json_object_array_length(browsers); i++) {
         json_object *value = json_object_array_get_idx(browsers, i);
         const char *item = json_object_is_type(value, json_type_string) ? json_object_get_string(value) : NULL;
         if (!item || !*item || strlen(item) != (size_t)json_object_get_string_len(value)) {
             fputs("lightningCss.browsers должен содержать непустые строки.\n", stderr);
-            ok = false;
-            break;
+            return false;
         }
-        if (fprintf(buffer, "%s%s", i ? ", " : "", item) < 0) {
-            ok = false;
-            break;
-        }
+        if (i)
+            g_string_append(query, ", ");
+        g_string_append(query, item);
     }
-    if (fclose(buffer) != 0)
-        ok = false;
     CssError *error = NULL;
-    if (ok)
-        ok = lightningcss_browserslist_to_targets(query, &targets, &error);
-    free(query);
+    bool ok = lightningcss_browserslist_to_targets(query->str, &targets, &error);
     return error ? report_error(error) : ok;
 }
 
@@ -71,34 +58,18 @@ bool lightning_configure(json_object *option)
 
 static char *read_file(const char *path, size_t *length)
 {
-    FILE *file = fopen(path, "rb");
-    if (!file)
-        return NULL;
     char *data = NULL;
-    long size;
-    if (fseek(file, 0, SEEK_END) != 0 || (size = ftell(file)) < 0 || fseek(file, 0, SEEK_SET) != 0)
-        goto done;
-    data = malloc((size_t)size + 1);
-    if (!data)
-        goto done;
-    if (fread(data, 1, (size_t)size, file) != (size_t)size) {
-        free(data);
-        data = NULL;
-        errno = EIO;
-        goto done;
+    g_autoptr(GError) error = NULL;
+    if (!g_file_get_contents(path, &data, length, &error)) {
+        fprintf(stderr, "Lightning CSS: %s\n", error->message);
+        return NULL;
     }
-    data[size] = '\0';
-    *length = (size_t)size;
-done:
-    int saved = errno;
-    fclose(file);
-    errno = saved;
     return data;
 }
 
 static bool write_file(const char *path, RawString data, const char *suffix)
 {
-    FILE *file = fopen(path, "wb");
+    FILE *file = g_fopen(path, "wb");
     if (!file) {
         perror(path);
         return false;
@@ -115,24 +86,20 @@ static bool write_file(const char *path, RawString data, const char *suffix)
 bool lightning_transform(const char *css_path, const char *map_path, bool compressed)
 {
     size_t css_length = 0, map_length = 0;
-    char *css = read_file(css_path, &css_length);
-    if (!css) {
-        perror(css_path);
+    g_autofree char *css = read_file(css_path, &css_length);
+    if (!css)
         return false;
-    }
 
     bool ok = false;
-    char *map = NULL;
+    g_autofree char *map = NULL;
     const char *annotation = NULL;
     CssError *error = NULL;
     StyleSheet *sheet = NULL;
     ToCssResult result = {0};
     if (map_path) {
         map = read_file(map_path, &map_length);
-        if (!map) {
-            perror(map_path);
+        if (!map)
             goto done;
-        }
         /* Keep Sass's URL, including percent encoding in the output filename. */
         const char *marker = "/*# sourceMappingURL=";
         for (const char *found = strstr(css, marker); found; found = strstr(found + 1, marker))
@@ -173,7 +140,5 @@ done:
         lightningcss_to_css_result_free(result);
     if (sheet)
         lightningcss_stylesheet_free(sheet);
-    free(map);
-    free(css);
     return ok;
 }
