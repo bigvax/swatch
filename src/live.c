@@ -57,6 +57,7 @@ struct live_server {
     GThread *thread;
     bool curl_initialized;
     atomic_int pending;
+    _Atomic(char *) error;
     uint64_t revision, last_hard;
     GQueue transfers, subscriptions;
 };
@@ -368,6 +369,11 @@ static void complete(struct transfer *transfer, CURLcode result)
 {
     struct evhttp_request *request = transfer->request;
     struct evhttp_connection *connection = evhttp_request_get_connection(request);
+    if (connection && (result != CURLE_OK || transfer->status < 200 || transfer->status >= 500)) {
+        char *error = result != CURLE_OK ? g_strdup(curl_easy_strerror(result)) :
+            g_strdup_printf("Сервер вернул HTTP %ld.", transfer->status < 200 ? 502 : transfer->status);
+        g_free(atomic_exchange(&transfer->server->error, error));
+    }
     if (!connection) {
         evhttp_request_free(request);
     } else {
@@ -622,6 +628,7 @@ static void destroy(struct live_server *server)
         evutil_closesocket(server->signal[1]);
     if (server->curl_initialized)
         curl_global_cleanup();
+    g_free(atomic_load(&server->error));
     g_free(server->origin);
     free(server->upstream);
     free(server);
@@ -641,6 +648,7 @@ struct live_server *live_start(const char *upstream, unsigned port)
         return NULL;
     server->signal[0] = server->signal[1] = INVALID_SIGNAL;
     atomic_init(&server->pending, RELOAD_NONE);
+    atomic_init(&server->error, NULL);
     uint32_t random;
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         goto error;
@@ -696,6 +704,11 @@ void live_notify(struct live_server *server, enum reload_kind kind)
         ;
     ev_ssize_t written = send(server->signal[1], "!", 1, 0);
     (void)written;
+}
+
+char *live_take_error(struct live_server *server)
+{
+    return server ? atomic_exchange(&server->error, NULL) : NULL;
 }
 
 void live_stop(struct live_server *server)

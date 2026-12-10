@@ -596,10 +596,30 @@ public:
         ignore = listField(liveForm, "Исключённые пути", listText(member(options, "ignore")));
 
         auto *advanced = page(tabs, "Дополнительно", "configure");
-        notifications = checkbox(advanced, "Показывать системные уведомления",
+        notifications = checkbox(advanced, "Уведомлять об изменениях файлов",
                                  json_object_get_boolean(member(config, "notifications")));
+        const auto *errorOption = member(config, "errorNotifications");
+        errorNotifications = checkbox(advanced, "Уведомлять об ошибках",
+                                      !errorOption || json_object_get_boolean(errorOption));
         auto *trayValue = member(config, "tray");
         tray = checkbox(advanced, "Показывать значок в системном трее", !trayValue || json_object_get_boolean(trayValue));
+        phpErrorLog = new QLineEdit(stringValue(member(config, "phpErrorLog")));
+        phpErrorLog->setPlaceholderText("Путь к файлу error_log");
+        phpErrorLog->setToolTip("Журнал ошибок PHP или Nginx. Относительный путь отсчитывается от основной папки проекта.");
+        auto *phpLogRow = new QHBoxLayout;
+        auto *browsePhpLog = new QPushButton(settingsIcon("document-open"), "Обзор…");
+        phpLogRow->addWidget(phpErrorLog, 1);
+        phpLogRow->addWidget(browsePhpLog);
+        advanced->addRow("Журнал ошибок PHP", phpLogRow);
+        connect(browsePhpLog, &QPushButton::clicked, this, [this] {
+            const QDir project = projectDirectory();
+            const QString selected = QFileDialog::getOpenFileName(this, "Выбрать журнал PHP",
+                project.absoluteFilePath(QDir::fromNativeSeparators(phpErrorLog->text())));
+            if (!selected.isEmpty()) {
+                const QString relative = project.relativeFilePath(selected);
+                phpErrorLog->setText(relative.startsWith("../") ? selected : relative);
+            }
+        });
         warnings = listField(advanced, "Скрывать предупреждения Sass", listText(member(config, "silenceDeprecations")));
         auto *postprocess = page(tabs, "Постобработка", "view-filter");
         auto *lightningValue = member(config, "lightningCss");
@@ -666,7 +686,7 @@ public:
                 "Укажи исходный адрес работающего сайта и свободный локальный порт. "
                 "Для автоматического обновления открой ссылку «Адрес для браузера». "
                 "Папка наблюдения и список расширений определяют, какие изменения заметит Swatch.",
-                "Здесь можно управлять уведомлениями, значком в трее и списком предупреждений Sass, "
+                "Уведомления об изменениях и ошибках включаются отдельно. Здесь также настраиваются значок в трее и предупреждения Sass, "
                 "которые не нужно выводить.",
                 "Выбери Lightning CSS или Autoprefixer и укажи целевые браузеры в поле Browserslist. "
                 "Пункт «Без постобработки» оставляет только компиляцию Sass."
@@ -805,7 +825,9 @@ private:
         json_object_object_add(obj, "cssIndentTabs", json_object_new_int(indentTabs->value()));
         json_object_object_add(obj, "cssProcessor", jsonString(processor->currentData().toString()));
         json_object_object_add(obj, "sourceMap", json_object_new_boolean(sourceMap->isChecked()));
+        json_object_object_add(obj, "phpErrorLog", jsonString(phpErrorLog->text()));
         json_object_object_add(obj, "notifications", json_object_new_boolean(notifications->isChecked()));
+        json_object_object_add(obj, "errorNotifications", json_object_new_boolean(errorNotifications->isChecked()));
         json_object_object_add(obj, "tray", json_object_new_boolean(tray->isChecked()));
         json_object_object_add(obj, "silenceDeprecations", jsonList(warnings));
 
@@ -976,10 +998,10 @@ private:
     const bool creating;
     const QString replaceDigest;
     Json baseline;
-    QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch;
+    QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QTableWidget *targets;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
-    QCheckBox *sourceMap, *live, *notifications, *tray, *removePrefixes;
+    QCheckBox *sourceMap, *live, *notifications, *errorNotifications, *tray, *removePrefixes;
     QSpinBox *port, *indentWidth, *indentTabs;
     QPlainTextEdit *extensions, *ignore, *warnings, *browsers, *autoBrowsers;
 };

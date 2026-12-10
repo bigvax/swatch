@@ -24,6 +24,7 @@
 #include "history.h"
 #include "lightning.h"
 #include "live.h"
+#include "php_log_watch.h"
 #include "tray.h"
 
 #define STAGING_PREFIX ".swatch-"
@@ -281,13 +282,13 @@ static int init_project(const char *alias, const char *path, json_object *custom
     return result;
 }
 
-static int run(char *const argv[])
+static int run_command(char *const argv[], const posix_spawn_file_actions_t *actions)
 {
     if (stopped)
         return -1;
     extern char **environ;
     pid_t child;
-    int error = posix_spawnp(&child, argv[0], NULL, NULL, argv, environ);
+    int error = posix_spawnp(&child, argv[0], actions, NULL, argv, environ);
     if (error) {
         fprintf(stderr, "%s: %s\n", argv[0], strerror(error));
         return 127;
@@ -303,6 +304,43 @@ static int run(char *const argv[])
             return -1;
         }
     }
+}
+
+static int run(char *const argv[])
+{
+    return run_command(argv, NULL);
+}
+
+static int run_with_diagnostics(char *const argv[], bool *warnings)
+{
+    if (!warnings)
+        return run(argv);
+
+    FILE *capture = tmpfile();
+    if (!capture)
+        return run(argv);
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    int result;
+    if (error) {
+        result = run(argv);
+    } else {
+        int capture_fd = fileno(capture);
+        error = posix_spawn_file_actions_adddup2(&actions, capture_fd, STDERR_FILENO);
+        if (!error && capture_fd != STDERR_FILENO)
+            error = posix_spawn_file_actions_addclose(&actions, capture_fd);
+        result = error ? run(argv) : run_command(argv, &actions);
+        posix_spawn_file_actions_destroy(&actions);
+    }
+    rewind(capture);
+    char buffer[4096];
+    size_t size;
+    while ((size = fread(buffer, 1, sizeof buffer, capture)) != 0) {
+        *warnings = true;
+        fwrite(buffer, 1, size, stderr);
+    }
+    fclose(capture);
+    return result;
 }
 
 enum swatch_action { FOREGROUND, START, STATUS, STOP, RESTART, LOGS, INIT, SETTINGS, NEW_PROJECT, CHECK_CONFIG, RESTART_RUNNING };
@@ -557,7 +595,7 @@ static const char *css_processor(json_object *config)
     return enabled(config, "autoprefixer") ? "autoprefixer" : "none";
 }
 
-static bool run_autoprefixer(json_object *config, char *css, char *map)
+static bool run_autoprefixer(json_object *config, char *css, char *map, bool *warnings)
 {
     g_autofree char *script = bundled_path("autoprefixer/runner.cjs");
     if (!script || access(script, R_OK) != 0) {
@@ -568,10 +606,10 @@ static bool run_autoprefixer(json_object *config, char *css, char *map)
     g_autofree char *node = bundled_path("autoprefixer/node");
     char *args[] = {node && access(node, X_OK) == 0 ? node : "node", script,
                     css ? "transform" : "check", (char *)options, css, map, NULL};
-    return run(args) == 0;
+    return run_with_diagnostics(args, warnings) == 0;
 }
 
-static bool compile(json_object *config, const char *input, const char *output)
+static bool compile(json_object *config, const char *input, const char *output, bool *warnings)
 {
     char *directory = parent(output);
     char *staging = join(directory, STAGING_PREFIX "XXXXXX");
@@ -609,7 +647,7 @@ static bool compile(json_object *config, const char *input, const char *output)
     args[argc++] = "--";
     args[argc++] = (char *)input;
     args[argc] = staged;
-    bool ok = run(args) == 0 && !stopped;
+    bool ok = run_with_diagnostics(args, warnings) == 0 && !stopped;
     for (size_t i = 0; i < count; i++)
         free(args[4 + i]);
     free(args);
@@ -619,7 +657,7 @@ static bool compile(json_object *config, const char *input, const char *output)
     if (ok && processed)
         ok = lightning_transform(staged, source_map ? staged_map : NULL, compressed);
     if (ok && strcmp(processor, "autoprefixer") == 0)
-        ok = run_autoprefixer(config, staged, source_map ? staged_map : NULL);
+        ok = run_autoprefixer(config, staged, source_map ? staged_map : NULL, warnings);
     g_autoptr(json_object) map = ok && source_map ? json_object_from_file(staged_map) : NULL;
     const char *indent = string(config, "cssIndent");
     bool tabs = indent && strcmp(indent, "tabs") == 0;
@@ -648,7 +686,27 @@ static bool compile(json_object *config, const char *input, const char *output)
     return ok;
 }
 
-static bool build(json_object *config, const char *project)
+static void notify_project(json_object *config, const char *project, const char *message, bool error)
+{
+    json_object *flag = member(config, error ? "errorNotifications" : "notifications");
+    if (!(flag ? json_object_get_boolean(flag) : error) ||
+        !(getenv("DBUS_SESSION_BUS_ADDRESS") || getenv("XDG_RUNTIME_DIR")))
+        return;
+
+    g_autofree char *valid_name = g_utf8_make_valid(project, -1);
+    g_autofree char *upper_name = g_utf8_strup(valid_name, -1);
+    g_autofree char *title = g_strdup_printf("Проект: %s", upper_name);
+    g_autofree char *valid = g_utf8_make_valid(message, -1);
+    g_autofree char *body = g_markup_escape_text(valid, -1);
+    g_autofree char *path = bundled_path(error ? "icons/data-error.svg" : "icons/data-success.svg");
+    g_autofree char *artwork = path && g_file_test(path, G_FILE_TEST_IS_REGULAR) ?
+        g_filename_to_uri(path, NULL, NULL) : NULL;
+    char *icon = artwork ?: (error ? "dialog-error" : "emblem-default");
+    char *args[] = {"notify-send", "--app-name=Swatch", "--icon", icon, "--", title, body, NULL};
+    run(args);
+}
+
+static bool build(json_object *config, const char *project, bool *warnings, bool changed)
 {
     bool success = true;
     puts("Сборка SCSS…");
@@ -656,28 +714,16 @@ static bool build(json_object *config, const char *project)
         if (stopped)
             break;
         const char *output = json_object_get_string(value);
-        bool ok = compile(config, input, output);
+        bool ok = compile(config, input, output, warnings);
         success = success && ok;
         if (ok)
             printf("CSS обновлён: %s\n", output);
         else if (!stopped)
             fprintf(stderr, "Ошибка сборки: %s\n", input);
-        if (json_object_get_boolean(member(config, "notifications")) &&
-            (getenv("DBUS_SESSION_BUS_ADDRESS") || getenv("XDG_RUNTIME_DIR"))) {
-            g_autofree char *valid_name = g_utf8_make_valid(project, -1);
-            g_autofree char *upper_name = g_utf8_strup(valid_name, -1);
-            g_autofree char *title = g_strdup_printf("Проект: %s", upper_name);
-            g_autofree char *path = g_utf8_make_valid(ok ? output : input, -1);
-            g_autofree char *escaped_path = g_markup_escape_text(path, -1);
-            g_autofree char *body = g_strdup_printf("%s\n%s",
-                ok ? "CSS обновлён" : "Ошибка сборки SCSS", escaped_path);
-            g_autofree char *path_icon = bundled_path(ok ? "icons/data-success.svg" : "icons/data-error.svg");
-            g_autofree char *artwork = path_icon && g_file_test(path_icon, G_FILE_TEST_IS_REGULAR) ?
-                g_filename_to_uri(path_icon, NULL, NULL) : NULL;
-            const char *icon = artwork ?: (ok ? "emblem-default" : "dialog-error");
-            char *args[] = {"notify-send", "--app-name=Swatch", "--icon", (char *)icon,
-                            "--", title, body, NULL};
-            run(args);
+        if (!stopped && (!ok || changed)) {
+            g_autofree char *message = g_strdup_printf("%s\n%s",
+                ok ? "CSS обновлён" : "Ошибка сборки SCSS", ok ? output : input);
+            notify_project(config, project, message, !ok);
         }
     }
     return success && !stopped;
@@ -923,8 +969,6 @@ static bool watch_tree(struct watcher *watcher, char *directory, const struct li
             error = errno;
             break;
         }
-        if (!live)
-            continue;
         if ((size_t)id >= watcher->capacity) {
             size_t capacity = (size_t)id * 2 + 32;
             char **expanded = realloc(watcher->paths, capacity * sizeof *expanded);
@@ -951,7 +995,7 @@ static bool watch_tree(struct watcher *watcher, char *directory, const struct li
 }
 
 static bool handle_events(struct watcher *watcher, const struct live_settings *live, bool own_build,
-                          bool *refresh, bool *pending)
+                          bool *refresh, bool *pending, GHashTable *changes)
 {
     _Alignas(struct inotify_event) char buffer[65536];
     ssize_t size;
@@ -962,31 +1006,26 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
             if (event->len && !strncmp(event->name, STAGING_PREFIX, sizeof STAGING_PREFIX - 1))
                 continue;
             if (event->mask & (IN_Q_OVERFLOW | IN_DELETE_SELF | IN_MOVE_SELF)) {
+                if (event->mask & IN_Q_OVERFLOW)
+                    puts("Warning: очередь событий файлов переполнена, часть путей могла быть пропущена.");
                 *refresh = *pending = true;
                 continue;
             }
             if (!event->len)
                 continue;
             bool directory = (event->mask & IN_ISDIR) != 0;
-            if (!live) {
-                if (directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO)))
-                    *refresh = *pending = true;
-                else if (extension(event->name, ".scss") &&
-                         (event->mask & (IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO)))
-                    *pending = true;
-                continue;
-            }
             if (event->wd < 0 || (size_t)event->wd >= watcher->capacity || !watcher->paths[event->wd])
                 continue;
             char *path = join(watcher->paths[event->wd], event->name);
-            if (!ignored_path(live, path)) {
-                if (directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
-                    *refresh = true;
-                    *pending = true;
-                } else if (!directory && (event->mask & (IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO)) &&
-                           !extension(path, ".scss") && tracked(live, path) && !(own_build && generated(live, path))) {
-                    *pending = true;
-                }
+            const bool relevant = !live || !ignored_path(live, path);
+            const bool changed = event->mask & (IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
+            const bool scss = extension(path, ".scss");
+            if (relevant && directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
+                *refresh = *pending = true;
+            } else if (relevant && !directory && changed &&
+                       (!live ? scss : !scss && tracked(live, path) && !(own_build && generated(live, path)))) {
+                g_hash_table_add(changes, g_steal_pointer(&path));
+                *pending = true;
             }
             free(path);
         }
@@ -995,12 +1034,12 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
 }
 
 static bool process_events(struct watcher *watcher, char *root, const struct live_settings *live,
-                           bool own_build, long long *deadline)
+                           bool own_build, long long *deadline, GHashTable *changes)
 {
     bool refresh = false, pending = false;
-    if (!handle_events(watcher, live, own_build, &refresh, &pending) ||
+    if (!handle_events(watcher, live, own_build, &refresh, &pending, changes) ||
         (refresh && !watch_tree(watcher, root, live))) {
-        perror(root);
+        fprintf(stderr, "Error: Ошибка наблюдения за %s: %s\n", root, strerror(errno));
         return false;
     }
     if (pending)
@@ -1008,12 +1047,27 @@ static bool process_events(struct watcher *watcher, char *root, const struct liv
     return true;
 }
 
+static void log_file_changes(GHashTable *paths, const char *status, const char *operation)
+{
+    GList *sorted = g_list_sort(g_hash_table_get_keys(paths), (GCompareFunc)g_strcmp0);
+    for (const GList *entry = sorted; entry; entry = entry->next) {
+        g_autofree char *path = g_utf8_make_valid(entry->data, -1);
+        printf("%s: %s — %s\n", status, operation, g_strdelimit(path, "\r\n\t", '?'));
+    }
+    g_list_free(sorted);
+    g_hash_table_remove_all(paths);
+}
+
 static bool watch(json_object *config, char *directory, const char *project, struct live_settings *live,
                   struct tray *tray, enum tray_action *action)
 {
     struct watcher scss = {.fd = -1}, pages = {.fd = -1};
+    g_autoptr(GHashTable) scss_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
+    g_autoptr(GHashTable) page_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
     if (!watch_tree(&scss, directory, NULL)) {
         perror(directory);
+        notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", true);
+        watcher_close(&scss);
         return false;
     }
     struct live_server *server = NULL;
@@ -1022,21 +1076,29 @@ static bool watch(json_object *config, char *directory, const char *project, str
     if (server) {
         printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
     } else if (live->proxy) {
-        fprintf(stderr, "Live reload не запущен. Наблюдение за SCSS продолжается.\n");
+        const char *message = "Live reload не запущен. Наблюдение за SCSS продолжается.";
+        fprintf(stderr, "Error: %s\n", message);
+        notify_project(config, project, message, true);
         watcher_close(&pages);
     }
     tray_update(tray, true, server != NULL);
     printf("Слежу за SCSS в %s\n", directory);
     bool hard_reload = server && reload_after_build(live);
-    bool ready_css = build(config, project);
+    const char *php_log = string(config, "phpErrorLog");
+    struct php_log_watch php_watch;
+    php_log_watch_start(&php_watch, php_log);
+    long long diagnostics_at = milliseconds() + 400;
+    bool ready_css = build(config, project, NULL, false);
     bool ok = true;
     long long scss_at = 0, pages_at = 0;
-    if (server && !process_events(&pages, live->root, live, true, &pages_at))
+    if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes))
         ok = false;
     if (hard_reload && ready_css)
         live_notify(server, RELOAD_HARD);
     while (ok && !stopped) {
         long long next = scss_at && (!pages_at || scss_at < pages_at) ? scss_at : pages_at;
+        if ((server || (php_log && *php_log)) && (!next || diagnostics_at < next))
+            next = diagnostics_at;
         long long remaining = next ? next - milliseconds() : -1;
         struct pollfd descriptors[] = {
             {.fd = scss.fd, .events = POLLIN},
@@ -1060,20 +1122,39 @@ static bool watch(json_object *config, char *directory, const char *project, str
             if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT || *action == TRAY_APPLY_SETTINGS)
                 break;
         }
-        if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at)) {
+        if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at, scss_changes)) {
             ok = false;
             break;
         }
-        if ((descriptors[1].revents & POLLIN) && !process_events(&pages, live->root, live, false, &pages_at)) {
+        if ((descriptors[1].revents & POLLIN) && !process_events(&pages, live->root, live, false, &pages_at, page_changes)) {
             ok = false;
             break;
         }
         bool hard = false;
         long long now = milliseconds();
+        if (now >= diagnostics_at) {
+            char latest[2048];
+            unsigned count = php_log_watch_poll(&php_watch, php_log, latest, sizeof latest);
+            if (count) {
+                g_autofree char *message = count == 1 ? g_strdup_printf("Ошибка PHP / веб-сервера\n%.250s", latest) :
+                    g_strdup_printf("Ошибок PHP / веб-сервера: %u. Подробности в журнале.", count);
+                notify_project(config, project, message, true);
+            }
+            g_autofree char *error = live_take_error(server);
+            if (error) {
+                fprintf(stderr, "Error: Live Reload: %s\n", error);
+                if (!count)
+                    notify_project(config, project, error, true);
+            }
+            diagnostics_at = now + 400;
+        }
         if (scss_at && now >= scss_at && !stopped) {
             scss_at = 0;
-            ready_css = build(config, project);
-            if (server && !process_events(&pages, live->root, live, true, &pages_at)) {
+            bool warnings = false;
+            ready_css = build(config, project, &warnings, g_hash_table_size(scss_changes) > 0);
+            if (!stopped)
+                log_file_changes(scss_changes, !ready_css ? "Error" : warnings ? "Warning" : "Ok", "Сборка SCSS");
+            if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes)) {
                 ok = false;
                 break;
             }
@@ -1082,15 +1163,23 @@ static bool watch(json_object *config, char *directory, const char *project, str
         if (hard) {
             pages_at = 0;
             puts("Live reload: обновление страницы после сборки CSS.");
+            if (g_hash_table_size(page_changes))
+                notify_project(config, project, "Файлы изменились. Live Reload обновил страницу.", false);
+            log_file_changes(page_changes, "Ok", "Live reload");
             live_notify(server, RELOAD_HARD);
         } else if (pages_at && now >= pages_at && (!scss_at || !hard_reload)) {
             pages_at = 0;
             puts("Live reload: обновление страницы после изменения файлов.");
+            if (g_hash_table_size(page_changes))
+                notify_project(config, project, "Файлы изменились. Live Reload обновил страницу.", false);
+            log_file_changes(page_changes, "Ok", "Live reload");
             live_notify(server, RELOAD_SOFT);
         } else if (pages_at && scss_at && hard_reload && pages_at < scss_at) {
             pages_at = scss_at;
         }
     }
+    if (!ok && !stopped)
+        notify_project(config, project, "Ошибка наблюдения за файлами. Подробности в журнале.", true);
     live_stop(server);
     watcher_close(&scss);
     watcher_close(&pages);
@@ -1124,7 +1213,7 @@ static void validate(json_object *config)
             exit(EXIT_FAILURE);
         }
     }
-    const char *flags[] = {"notifications", "sourceMap", "tray"};
+    const char *flags[] = {"notifications", "errorNotifications", "sourceMap", "tray"};
     for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         json_object *flag = member(config, flags[i]);
         if (flag && !json_object_is_type(flag, json_type_boolean)) {
@@ -1434,7 +1523,7 @@ int main(int argc, char **argv)
     g_autofree char *resolved_base = g_get_current_dir();
     if (autoprefixer) {
         if (!once && (action == FOREGROUND || action == CHECK_CONFIG || action == INIT ||
-                      action == START || action == RESTART) && !run_autoprefixer(config, NULL, NULL))
+                      action == START || action == RESTART) && !run_autoprefixer(config, NULL, NULL, NULL))
             return EXIT_FAILURE;
         if (once || action == FOREGROUND)
             puts("Autoprefixer включён.");
@@ -1448,7 +1537,7 @@ int main(int argc, char **argv)
     int result;
     bool apply_settings = false;
     if (once) {
-        result = build(config, project) ? EXIT_SUCCESS : EXIT_FAILURE;
+        result = build(config, project, NULL, false) ? EXIT_SUCCESS : EXIT_FAILURE;
     } else {
         struct live_settings live = live_settings(config, resolved_base, project);
         if (action == CHECK_CONFIG)
