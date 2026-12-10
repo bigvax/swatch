@@ -1,9 +1,48 @@
 # Swatch 0.3.11
 
-Руководство по установке, настройке и сборке Swatch.
-[История изменений](CHANGELOG.md)
+Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-Пробная версия для Linux. В комплект входят `swatch` (ELF x86‑64),
+[Релиз v0.3.11](https://github.com/bigvax/swatch/releases/tag/v0.3.11) · [История изменений](CHANGELOG.md)
+
+## Windows x64
+
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64.zip).
+  Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
+  Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
+- [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64-setup.exe).
+  Устанавливает Swatch для текущего пользователя без прав администратора.
+  Папка по умолчанию — `%LOCALAPPDATA%\Programs\Swatch`. После установки
+  открой Swatch из меню «Пуск».
+
+В окне Swatch выбери «Создать проект…» или открой существующий проект.
+Если в выбранном каталоге уже есть `swatch.json`, мастер предложит использовать
+его или создать новый. При замене предыдущий файл сохраняется как
+`swatch.json.bak` или резервная копия с числовым суффиксом.
+
+Список проектов (`projects.json`) и журналы лежат в `%LOCALAPPDATA%\Swatch`.
+Настройки отдельного проекта хранятся в его `swatch.json`. Эти файлы
+сохраняются при удалении Swatch через Windows. Основную папку проекта и
+описание можно задать на вкладке «Сборка SCSS».
+
+Для Live Reload запусти сайт на локальном или доступном из Windows сервере.
+В настройках проекта укажи исходный адрес сайта, проверь локальный порт
+и нажми «Сохранить и перезапустить». Открой ссылку «Адрес для браузера»,
+например [http://localhost:8088](http://localhost:8088).
+
+Эти команды можно выполнить в PowerShell из папки со Swatch.
+
+```powershell
+.\swatch.exe --version
+.\swatch.exe --new-project
+.\swatch.exe --once --config "C:\Мои проекты\Сайт\swatch.json"
+```
+
+Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer входят в ZIP
+и установщик.
+
+## Linux x86-64
+
+В комплект входят `swatch` (ELF x86‑64),
 автономный Dart Sass, Lightning CSS, модули Autoprefixer, исходники и Makefile.
 Для запуска распакуй пакет целиком. Готовый бинарник и его файлы
 находятся в `build/`. Сборка рассчитана на Linux x86‑64 с glibc 2.39
@@ -68,14 +107,14 @@ swatch demo
 запускает проект `start` в терминале, а `swatch -s start` запускает его
 в фоне. Команда `swatch -- -demo` запускает проект с именем `-demo`.
 
-## Пакет для Debian и Ubuntu
+### Пакет для Debian и Ubuntu
 
 В Debian уже есть пакет `swatch` для утилиты Swatchdog. Этот пакет
 называется `swatch-site` и устанавливает команду `/usr/bin/swatch`.
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./dist/swatch-site_0.3.10-1_amd64.deb
+sudo apt install ./swatch-site_0.3.11-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -100,7 +139,7 @@ sudo apt install ./dist/swatch-site_0.3.10-1_amd64.deb
 от обычного пользователя. Переменные `DEB_VERSION` и `DEB_MAINTAINER`
 позволяют задать версию и имя сопровождающего локальной сборки.
 
-## Установка из архива
+### Установка из архива Linux
 
 Распакуй архив и выполни из каталога Swatch:
 
@@ -133,7 +172,7 @@ swatch --help
 установка выполнялась с `--prefix`, укажи тот же путь. Установленная команда
 `swatch-install` определяет свой префикс сама.
 
-## Запуск в фоне
+## Запуск в фоне на Linux
 
 Из корня Swatch:
 
@@ -162,7 +201,7 @@ swatch --help
 наблюдение из трея. «Выход» в трее и опция `--stop` завершают службу целиком.
 Для запуска в терминале используй `./build/swatch demo`.
 
-## Значок проекта и уведомления
+## Значок проекта и уведомления на Linux
 
 Swatch использует StatusNotifierItem в KDE Plasma, Xfce, GNOME с
 расширением [AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/)
@@ -248,7 +287,7 @@ systemd. При запуске в терминале Swatch сохраняет �
 }
 ```
 
-Запусти `./build/swatch demo` и открой [http://localhost:8088](http://localhost:8088).
+На Linux запусти `./build/swatch demo` и открой [http://localhost:8088](http://localhost:8088).
 Swatch слушает только `127.0.0.1` и передаёт запросы действующему серверу сайта.
 Скрипт обновления страницы загружается через прокси.
 
@@ -291,8 +330,8 @@ Lightning CSS приводит CSS к возможностям выбранны�
 
 Autoprefixer применяет Browserslist, настройки Flexbox и Grid для IE
 и удаление устаревших префиксов. Пустой список браузеров использует
-запрос `defaults`. В готовых пакетах `.deb` и `.tar.gz` есть модули и
-исполняемый файл Node.js для Autoprefixer. При сборке из исходников с
+запрос `defaults`. В готовых пакетах Linux и Windows есть модули и исполняемый файл Node.js
+для Autoprefixer. При сборке Linux из исходников с
 системным Node.js 18 или новее модули можно подготовить командой
 `make autoprefixer-runtime` с доступным npm. Для упаковки собственного
 релиза запусти `make deb tarball LINUX_NODE=/путь/к/распакованному/node-linux-x64`.
@@ -313,7 +352,7 @@ Swatch корректирует колонки в карте исходнико�
 - `README.md` — краткое описание Swatch и его возможностей.
 - `doc/` — техническое руководство, история изменений и лицензии.
 
-## Сборка
+## Сборка на Linux
 
 Установи зависимости сборки на Debian или Ubuntu:
 

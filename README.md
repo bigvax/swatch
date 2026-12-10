@@ -1,6 +1,6 @@
 # Swatch
 
-Swatch помогает разрабатывать сайты локально на Linux. Он следит за файлами
+Swatch помогает разрабатывать сайты локально на Linux и Windows. Он следит за файлами
 проекта, автоматически компилирует SCSS в CSS и обновляет открытую страницу
 в браузере.
 
@@ -21,6 +21,19 @@ Swatch помогает разрабатывать сайты локально �
   искать по записям и отфильтровать ошибки.
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
+
+## Скачать Swatch 0.3.11
+
+| Платформа | Пакеты |
+| --- | --- |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-site_0.3.11-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-linux-x86_64.tar.gz) |
+| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64-setup.exe) |
+
+[Страница релиза v0.3.11](https://github.com/bigvax/swatch/releases/tag/v0.3.11)
+
+В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe` либо установи
+Swatch через Inno Setup и открой его из меню «Пуск». Dart Sass, Lightning CSS
+и Node.js с Autoprefixer входят в обе Windows-сборки.
 
 ## Рабочие столы Linux
 
