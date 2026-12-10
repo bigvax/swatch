@@ -351,7 +351,8 @@ static void open_history(struct tray *tray)
     }
 
     char *args[] = {viewer, "--project", tray->description, tray->journal_unit ? "--unit" : "--file",
-                    tray->journal_unit ?: tray->history_path, NULL};
+                    tray->journal_unit ?: tray->history_path, "--config", tray->config,
+                    tray->journal_unit ? NULL : "--managed-file", NULL};
     launch_desktop_command(tray, args, OPEN_VIEWER);
 }
 

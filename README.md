@@ -18,18 +18,19 @@ Swatch помогает разрабатывать сайты локально �
   SCSS, отступы и карты исходников CSS, постобработку, Live Reload и уведомления.
   Swatch проверяет параметры перед сохранением.
 - **Уведомления и журнал.** Swatch сообщает о результате сборки. В журнале можно
-  искать по записям и отфильтровать ошибки.
+  искать по записям, отфильтровать ошибки, удалить отмеченные строки или очистить
+  журнал целиком. Щелчок по записи открывает подробности диагностики Sass и PHP.
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.12
+## Скачать Swatch 0.3.14
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-site_0.3.12-5_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-linux-x86_64-r5.tar.gz) |
-| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-r5.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-setup-r5.exe) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-site_0.3.14-3_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-linux-x86_64-r3.tar.gz) |
+| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-r3.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-setup-r3.exe) |
 
-[Страница релиза v0.3.12](https://github.com/bigvax/swatch/releases/tag/v0.3.12)
+[Страница релиза v0.3.14](https://github.com/bigvax/swatch/releases/tag/v0.3.14)
 
 В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe` либо установи
 Swatch через Inno Setup и открой его из меню «Пуск». Dart Sass, Lightning CSS

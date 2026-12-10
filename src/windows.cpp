@@ -1,5 +1,6 @@
 #include "settings_json.h"
 #include "settings_protocol.h"
+#include "php_log_watch.h"
 
 extern "C" {
 #include "css_format.h"
@@ -76,6 +77,8 @@ struct Project {
     unsigned indentWidth = 2;
     bool sourceMap = false;
     bool notifications = false;
+    bool errorNotifications = true;
+    QByteArray phpLog;
     bool tray = true;
     QStringList warnings;
     QList<Target> targets;
@@ -302,6 +305,16 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     data.indentWidth = unsigned(number);
     data.sourceMap = json_object_get_boolean(field("sourceMap"));
     data.notifications = json_object_get_boolean(field("notifications"));
+    if (auto *option = field("errorNotifications")) {
+        if (!json_object_is_type(option, json_type_boolean)) {
+            error = "errorNotifications должен быть true или false.";
+            return false;
+        }
+        data.errorNotifications = json_object_get_boolean(option);
+    }
+    const QString phpLog = stringValue(field("phpErrorLog"));
+    if (!phpLog.isEmpty())
+        data.phpLog = absolutePath(data.directory, phpLog).toUtf8();
     auto *tray = field("tray");
     data.tray = !tray || json_object_get_boolean(tray);
     if (auto *warnings = field("silenceDeprecations")) {
@@ -615,6 +628,14 @@ public:
         : project(std::move(project)), alias(alias), key(key)
     {
         hideConsoleWindow(worker);
+        notificationTimer.setSingleShot(true);
+        connect(&notificationTimer, &QTimer::timeout, this, [this] { updateTray(); });
+        diagnosticsTimer.setInterval(400);
+        connect(&diagnosticsTimer, &QTimer::timeout, this, [this] { pollDiagnostics(); });
+        connect(&editor, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                reportError("Не удалось открыть настройки: " + editor.errorString());
+        });
         timer.setSingleShot(true);
         timer.setInterval(200);
         connect(&timer, &QTimer::timeout, this, [this] { build(); });
@@ -631,13 +652,14 @@ public:
                 refreshPage(RELOAD_SOFT);
         });
         connect(&worker, &QProcess::readyReadStandardOutput, this, [this] { log(QString::fromUtf8(worker.readAllStandardOutput())); });
-        connect(&worker, &QProcess::readyReadStandardError, this, [this] { log(QString::fromUtf8(worker.readAllStandardError())); });
+        connect(&worker, &QProcess::readyReadStandardError, this, [this] { logBuildDiagnostics(); });
         connect(&worker, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
             const bool success = code == 0 && status == QProcess::NormalExit;
-            if (this->project.notifications && tray.isVisible())
-                tray.showMessage("Swatch — " + this->project.name, success
-                    ? "CSS обновлён" : "Ошибка сборки CSS",
-                    success ? QSystemTrayIcon::Information : QSystemTrayIcon::Warning);
+            logBuildDiagnostics(true);
+            const bool changed = !buildChanges.isEmpty();
+            logFileChanges(buildChanges, !success ? "Error" : buildWarnings ? "Warning" : "Ok", "Сборка SCSS");
+            if (running && (!success || changed))
+                notify(success ? "CSS обновлён" : "Ошибка сборки SCSS. Подробности в журнале.", !success);
             if (!running)
                 return;
             checkChanges(true);
@@ -653,7 +675,12 @@ public:
         });
         connect(&worker, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) {
-                log("Не удалось запустить сборку: " + worker.errorString());
+                reportError("Не удалось запустить сборку: " + worker.errorString());
+                logFileChanges(buildChanges, "Error", "Сборка SCSS");
+                if (pending || !scssChanges.isEmpty()) {
+                    pending = false;
+                    timer.start();
+                }
                 if (pagePending)
                     pageTimer.start();
             }
@@ -671,11 +698,13 @@ public:
         browser->setVisible(false);
         menu.addAction(menuIcon("configure"), "Настройки", this, [this] { settings(); });
         menu.addAction(menuIcon("log"), "Журнал проекта", this, [this] {
-            QProcess::startDetached(applicationFile("swatch-log"), {"--project", this->project.name, "--file", logPath()});
+            if (!QProcess::startDetached(applicationFile("swatch-log"),
+                    {"--project", this->project.name, "--file", logPath(), "--config", this->project.config, "--managed-file"}))
+                reportError("Не удалось открыть журнал проекта.");
         });
         menu.addAction(menuIcon("help-about"), "О программе", this, [this] {
             if (!QProcess::startDetached(applicationFile("swatch-settings"), {"--about"}))
-                log("Не удалось открыть справку Swatch.");
+                reportError("Не удалось открыть справку Swatch.");
         });
         menu.addSeparator();
         menu.addAction(menuIcon("exit"), "Выход", qApp, &QApplication::quit);
@@ -716,6 +745,8 @@ public:
     {
         if (!server.listen(key))
             return false;
+        php_log_watch_start(&phpWatch, project.phpLog.constData());
+        diagnosticsTimer.start();
         resume();
         return true;
     }
@@ -740,6 +771,42 @@ public:
 private:
     QString logPath() const { return statePath(key + ".log"); }
 
+    void notify(const QString &message, bool error)
+    {
+        if (!(error ? project.errorNotifications : project.notifications) || !QSystemTrayIcon::isSystemTrayAvailable())
+            return;
+        if (!project.tray) {
+            notificationTimer.start(10000);
+            updateTray();
+        }
+        tray.showMessage("Swatch — " + project.name, message,
+                         error ? QSystemTrayIcon::Critical : QSystemTrayIcon::Information, 8000);
+    }
+
+    void reportError(const QString &message, bool showNotification = true)
+    {
+        log("Error: " + message);
+        if (showNotification)
+            notify(message, true);
+    }
+
+    void pollDiagnostics()
+    {
+        if (!running)
+            return;
+        char latest[2048];
+        const unsigned count = php_log_watch_poll(&phpWatch, project.phpLog.constData(), latest, sizeof latest);
+        if (count) {
+            const QString message = count == 1 ? "Ошибка PHP / веб-сервера\n" + QString::fromUtf8(latest).left(250) :
+                QString("Ошибок PHP / веб-сервера: %1. Подробности в журнале.").arg(count);
+            notify(message, true);
+        }
+        if (char *error = live_take_error(preview)) {
+            reportError("Live Reload: " + QString::fromUtf8(error), count == 0);
+            g_free(error);
+        }
+    }
+
     static QIcon menuIcon(const QString &name)
     {
         return QIcon(QCoreApplication::applicationDirPath() + "/icons/16/" + name + ".svg");
@@ -760,9 +827,7 @@ private:
         } else {
             const QString message = "Ошибка запуска Live Reload на " + browserAddress() +
                                     ". Проверь, свободен ли порт. Сборка SCSS продолжается.";
-            log(message);
-            if (tray.isVisible())
-                tray.showMessage("Swatch — " + project.name, message, QSystemTrayIcon::Warning);
+            reportError(message);
         }
     }
 
@@ -783,6 +848,9 @@ private:
             return;
         pagePending = false;
         pageTimer.stop();
+        if (!pageChanges.isEmpty())
+            notify("Файлы изменились. Live Reload обновил страницу.", false);
+        logFileChanges(pageChanges, "Ok", "Live Reload");
         live_notify(preview, kind);
         log(kind == RELOAD_HARD ? "Live Reload: обновление страницы после сборки CSS."
                                 : "Live Reload: обновление страницы после изменения файлов.");
@@ -805,6 +873,28 @@ private:
             out(message.trimmed());
     }
 
+    void logBuildDiagnostics(bool finished = false)
+    {
+        buildDiagnostics += worker.readAllStandardError();
+        if (buildDiagnostics.isEmpty())
+            return;
+        buildWarnings = true;
+        const qsizetype complete = finished ? buildDiagnostics.size() : buildDiagnostics.lastIndexOf('\n') + 1;
+        if (complete > 0) {
+            log(QString::fromUtf8(buildDiagnostics.first(complete)));
+            buildDiagnostics.remove(0, complete);
+        }
+    }
+
+    void logFileChanges(QSet<QString> &changes, const QString &status, const QString &operation)
+    {
+        auto paths = changes.values();
+        paths.sort(Qt::CaseInsensitive);
+        for (const auto &path : paths)
+            log(status + ": " + operation + " — " + QDir::toNativeSeparators(path));
+        changes.clear();
+    }
+
     void syncPaths(const QStringList &previous, const QSet<QString> &desired)
     {
         QStringList stale, added;
@@ -820,11 +910,30 @@ private:
         if (!added.isEmpty()) {
             const auto failed = files.addPaths(added);
             if (!failed.isEmpty())
-                log("Часть путей недоступна для наблюдения: " + failed.join(", "));
+                reportError("Часть путей недоступна для наблюдения: " + failed.join(", "));
         }
     }
 
     using Snapshot = QHash<QString, QPair<qint64, QDateTime>>;
+
+    static bool collectChanges(const Snapshot &previous, const Snapshot &current, QSet<QString> &changes)
+    {
+        bool changed = false;
+        for (auto i = current.cbegin(); i != current.cend(); ++i) {
+            const auto old = previous.constFind(i.key());
+            if (old == previous.cend() || old.value() != i.value()) {
+                changes.insert(i.key());
+                changed = true;
+            }
+        }
+        for (auto i = previous.cbegin(); i != previous.cend(); ++i) {
+            if (!current.contains(i.key())) {
+                changes.insert(i.key());
+                changed = true;
+            }
+        }
+        return changed;
+    }
 
     template<typename Record>
     void scanTree(const QString &root, const LiveSettings *filter, QSet<QString> &directories, Record record)
@@ -875,11 +984,15 @@ private:
         }
         syncPaths(files.directories(), directories);
         syncPaths(files.files(), watchedFiles);
-        if (!initialize && scss != scssSnapshot)
-            timer.start();
-        if (!initialize && (pages != pageSnapshot || (!ownBuild && outputs != outputSnapshot))) {
-            pagePending = true;
-            pageTimer.start();
+        if (!initialize) {
+            if (collectChanges(scssSnapshot, scss, scssChanges))
+                timer.start();
+            const bool changedPages = collectChanges(pageSnapshot, pages, pageChanges);
+            const bool changedOutputs = !ownBuild && collectChanges(outputSnapshot, outputs, pageChanges);
+            if (changedPages || changedOutputs) {
+                pagePending = true;
+                pageTimer.start();
+            }
         }
         scssSnapshot = std::move(scss);
         pageSnapshot = std::move(pages);
@@ -897,6 +1010,9 @@ private:
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("SWATCH_SERVICE_PROJECT", alias);
         worker.setProcessEnvironment(environment);
+        buildWarnings = false;
+        buildDiagnostics.clear();
+        buildChanges.swap(scssChanges);
         log("Сборка SCSS…");
         worker.start(applicationFile("swatch"), {"--once", "--config", project.config});
     }
@@ -908,7 +1024,7 @@ private:
         toggle->setText(running ? "Приостановить наблюдение" : "Возобновить наблюдение");
         toggle->setIcon(menuIcon(running ? "stop" : "play"));
         browser->setVisible(preview != nullptr);
-        tray.setVisible(project.tray);
+        tray.setVisible(project.tray || notificationTimer.isActive());
     }
 
     void pause()
@@ -916,6 +1032,8 @@ private:
         running = false;
         pending = false;
         pagePending = false;
+        scssChanges.clear();
+        pageChanges.clear();
         timer.stop();
         scanTimer.stop();
         pageTimer.stop();
@@ -940,15 +1058,16 @@ private:
         Project updated;
         QString error;
         if (!parseProject(project.config, alias, updated, error)) {
-            log(error);
-            if (tray.isVisible())
-                tray.showMessage("Swatch", error, QSystemTrayIcon::Warning);
+            reportError(error);
             return;
         }
         if (project.live.upstream != updated.live.upstream || project.live.port != updated.live.port)
             stopPreview();
         pagePending = false;
+        pageChanges.clear();
         pageTimer.stop();
+        if (project.phpLog != updated.phpLog)
+            php_log_watch_start(&phpWatch, updated.phpLog.constData());
         project = std::move(updated);
         resume();
     }
@@ -963,15 +1082,18 @@ private:
     QString alias, key;
     QFileSystemWatcher files;
     Snapshot scssSnapshot, pageSnapshot, outputSnapshot;
-    QTimer timer, scanTimer, pageTimer;
+    QSet<QString> scssChanges, buildChanges, pageChanges;
+    QTimer timer, scanTimer, pageTimer, diagnosticsTimer, notificationTimer;
+    struct php_log_watch phpWatch{};
     QProcess worker, editor;
+    QByteArray buildDiagnostics;
     QMenu menu;
     QSystemTrayIcon tray;
     QAction *toggle = nullptr;
     QAction *browser = nullptr;
     QLocalServer server;
     struct live_server *preview = nullptr;
-    bool running = false, pending = false, pagePending = false;
+    bool running = false, pending = false, pagePending = false, buildWarnings = false;
 };
 
 bool contact(const QString &key, const QByteArray &command)
