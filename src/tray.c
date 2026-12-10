@@ -55,7 +55,7 @@ static const char interfaces[] = "<node><interface name='" ITEM_IFACE "'>"
     SIGNAL("LayoutUpdated", "<arg type='u'/><arg type='i'/>")
     "</interface></node>";
 
-enum { ROOT, TOGGLE, RESTART, BROWSER, SETTINGS, HISTORY, SEPARATOR, QUIT, MENU_COUNT, PLAY_MENU_ICON = MENU_COUNT, MENU_ICON_COUNT };
+enum { ROOT, TOGGLE, RESTART, BROWSER, SETTINGS, HISTORY, HELP, SEPARATOR, QUIT, MENU_COUNT, PLAY_MENU_ICON = MENU_COUNT, MENU_ICON_COUNT };
 enum { RUNNING = 1, PROXY_READY = 2, INITIALIZED = 4 };
 enum { PAUSED_ICON, ACTIVE_ICON, STATE_ICON_COUNT };
 static const guint tray_icon_sizes[] = {16, 22, 24, 32};
@@ -147,7 +147,7 @@ static GVariant *item_property(GDBusConnection *connection, const char *sender, 
     return g_variant_new_string("");
 }
 
-enum desktop_action { OPEN_BROWSER, OPEN_SETTINGS, OPEN_VIEWER, OPEN_TERMINAL };
+enum desktop_action { OPEN_BROWSER, OPEN_SETTINGS, OPEN_VIEWER, OPEN_TERMINAL, OPEN_ABOUT };
 
 struct desktop_launch {
     struct tray *tray;
@@ -180,6 +180,7 @@ static void desktop_failed(struct tray *tray, enum desktop_action action)
     const char *messages[] = {
         [OPEN_BROWSER] = "Не удалось открыть сайт.",
         [OPEN_SETTINGS] = "Не удалось открыть окно настроек.",
+        [OPEN_ABOUT] = "Не удалось открыть справку Swatch.",
         [OPEN_TERMINAL] = "Не удалось открыть журнал. Используй команду swatch --logs.",
     };
     const char *message = messages[action];
@@ -270,17 +271,19 @@ static void open_site(struct tray *tray)
 
 static void launch_desktop_command(struct tray *tray, char **command, enum desktop_action action);
 
-static void open_settings(struct tray *tray)
+static void open_settings_window(struct tray *tray, bool about)
 {
+    enum desktop_action action = about ? OPEN_ABOUT : OPEN_SETTINGS;
     g_autofree char *executable = g_file_read_link("/proc/self/exe", NULL);
     g_autofree char *directory = executable ? g_path_get_dirname(executable) : NULL;
     g_autofree char *editor = directory ? g_build_filename(directory, "swatch-settings", NULL) : NULL;
     if (!editor) {
-        desktop_failed(tray, OPEN_SETTINGS);
+        desktop_failed(tray, action);
         return;
     }
-    char *args[] = {editor, tray->config, tray->fallback, "--from-tray", NULL};
-    launch_desktop_command(tray, args, OPEN_SETTINGS);
+    char *args[] = {editor, about ? "--about" : tray->config,
+                    about ? NULL : tray->fallback, "--from-tray", NULL};
+    launch_desktop_command(tray, args, action);
 }
 
 // A scope keeps the window open independently of the service it is observing.
@@ -402,11 +405,13 @@ static GVariant *entry_property(const struct tray *tray, int id, const char *nam
         return g_str_equal(name, "type") ? g_variant_new_string("separator") : NULL;
     const char *labels[MENU_COUNT] = {
         [TOGGLE] = running(tray) ? "Остановить" : "Запустить", [RESTART] = "Перезапустить",
-        [BROWSER] = "Открыть сайт", [SETTINGS] = "Настройки", [HISTORY] = "Журнал проекта", [QUIT] = "Выход"
+        [BROWSER] = "Открыть сайт", [SETTINGS] = "Настройки", [HISTORY] = "Журнал проекта",
+        [HELP] = "О программе", [QUIT] = "Выход"
     };
     static const char *const theme_icons[MENU_ICON_COUNT] = {
         [TOGGLE] = STOP_ICON, [PLAY_MENU_ICON] = PLAY_ICON, [RESTART] = "view-refresh",
-        [BROWSER] = URL_ICON, [SETTINGS] = "configure", [HISTORY] = "view-list-text", [QUIT] = "application-exit"
+        [BROWSER] = URL_ICON, [SETTINGS] = "configure", [HISTORY] = "view-list-text",
+        [HELP] = "help-about", [QUIT] = "application-exit"
     };
     if (id < 0 || id >= MENU_COUNT || !labels[id])
         return NULL;
@@ -460,7 +465,9 @@ static bool activate(struct tray *tray, gint id, const char *event)
     if (id == BROWSER)
         open_site(tray);
     else if (id == SETTINGS)
-        open_settings(tray);
+        open_settings_window(tray, false);
+    else if (id == HELP)
+        open_settings_window(tray, true);
     else if (id == HISTORY)
         open_history(tray);
     else {
@@ -848,7 +855,8 @@ static void load_icons(struct tray *tray, const char *directory)
     g_autofree char *compact_dir = compact_menu ? g_build_filename(directory, "16", NULL) : NULL;
     const char *menu_names[MENU_ICON_COUNT] = {
         [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
-        [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log", [QUIT] = "exit",
+        [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log",
+        [HELP] = "help-about", [QUIT] = "exit",
     };
     for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
         if (!menu_names[i])

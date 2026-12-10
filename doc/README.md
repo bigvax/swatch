@@ -1,15 +1,15 @@
-# Swatch 0.3.11
+# Swatch 0.3.12
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.11](https://github.com/bigvax/swatch/releases/tag/v0.3.11) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.12](https://github.com/bigvax/swatch/releases/tag/v0.3.12) · [История изменений](CHANGELOG.md)
 
 ## Windows x64
 
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-r5.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
-- [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64-setup.exe).
+- [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-setup-r5.exe).
   Устанавливает Swatch для текущего пользователя без прав администратора.
   Папка по умолчанию — `%LOCALAPPDATA%\Programs\Swatch`. После установки
   открой Swatch из меню «Пуск».
@@ -72,7 +72,7 @@ Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer вхо�
 Поддерживаются комментарии в JSON. Уведомления о сборке отправляются через
 `notify-send`, если доступна пользовательская сессия.
 
-На вкладке «Сборка SCSS» можно задать основную папку (`projectRoot`) и
+На вкладке «Основные настройки» можно задать основную папку (`projectRoot`) и
 описание (`description`). Относительные пути SCSS, CSS и Live Reload
 отсчитываются от основной папки. Если она задана относительным путём,
 он отсчитывается от `swatch.json`. По умолчанию основной остаётся папка
@@ -114,7 +114,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.11-1_amd64.deb
+sudo apt install ./swatch-site_0.3.12-5_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -210,7 +210,9 @@ Swatch использует StatusNotifierItem в KDE Plasma, Xfce, GNOME с
 Остановка закрывает прокси и оставляет значок в трее. Запуск из трея
 заново собирает CSS.
 
-Пункт «Настройки» открывает окно параметров проекта. На кнопках и вкладках
+Пункт «Настройки» открывает окно параметров проекта. Кнопка «Справка»
+и клавиша F1 показывают подсказку к текущей вкладке. Пункт «О программе»
+в трее открывает сведения о Swatch и ссылку на руководство. На кнопках и вкладках
 используются значки Breeze со светлым и тёмным вариантами. Из терминала его можно
 открыть командой `swatch --settings demo` или
 `swatch --settings --config /путь/к/swatch.json`.

@@ -5,11 +5,13 @@ swatch_files=(
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
     autoprefixer/runner.cjs
-    icons/icon.svg icons/swatch-s.svg
+    icons/icon.svg icons/swatch-s.svg icons/about.png
     icons/data-information.svg icons/data-error.svg icons/data-success.svg
     icons/play.svg icons/stop.svg icons/globe.svg icons/log.svg
     icons/refresh.svg icons/configure.svg icons/exit.svg
-    icons/16/{play,stop,globe,log,refresh,configure,exit}.svg
+    icons/help-about.{svg,png} icons/data-help.{svg,png}
+    icons/16/{play,stop,globe,log,refresh,configure,exit,help-about}.svg
+    icons/16/help-about.png icons/16/data-help.{svg,png}
     icons/settings/{light,dark}/{save,view-refresh,folder-new,dialog-cancel,window-close,go-next,list-add,paint-none,folder-open,document-open,code-context,format-indent-more,globe,configure,view-filter,link,link-ext}.{svg,png}
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt

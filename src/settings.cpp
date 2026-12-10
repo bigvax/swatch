@@ -9,9 +9,12 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGroupBox>
+#include <QLibraryInfo>
 #include <QHeaderView>
 #include <QIcon>
 #include <QImageReader>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
@@ -20,14 +23,20 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryFile>
+#include <QTextBrowser>
+#include <QTextCursor>
 #include <QUrl>
+#include <QVBoxLayout>
+#include <QVersionNumber>
 
 #include <json-c/json.h>
 #include <memory>
@@ -43,14 +52,19 @@ namespace {
 
 using namespace swatch;
 
+const char *iconExtension()
+{
+    static const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
+    return svgSupported ? ".svg" : ".png";
+}
+
 QString settingsIconPath(const QString &name)
 {
     const QPalette palette = QApplication::palette();
     const bool dark = qGray(palette.color(QPalette::Window).rgb()) < qGray(palette.color(QPalette::WindowText).rgb());
     const QString base = QCoreApplication::applicationDirPath() + "/icons/settings/"
         + (dark ? "dark/" : "light/") + name;
-    static const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
-    return base + (svgSupported ? ".svg" : ".png");
+    return base + iconExtension();
 }
 
 QIcon settingsIcon(const QString &name)
@@ -103,6 +117,184 @@ void setBrowserLink(QLabel *label, const QUrl &url, const QString &iconName)
                  icon.toString(QUrl::FullyEncoded).toHtmlEscaped()));
 }
 
+void showSettingsHelp(QWidget *parent, const QString &topic, const QString &description)
+{
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Справка — " + topic);
+    dialog.setMinimumWidth(460);
+
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(24, 22, 24, 20);
+    layout->setSpacing(14);
+
+    auto *heading = new QLabel(QStringLiteral("<h3 style='margin:0'>%1</h3>").arg(topic.toHtmlEscaped()));
+    heading->setTextFormat(Qt::RichText);
+    layout->addWidget(heading);
+
+    auto *text = new QLabel(QStringLiteral("<p style='margin:0; line-height:150%'>%1</p>")
+                                .arg(description.toHtmlEscaped()));
+    text->setTextFormat(Qt::RichText);
+    text->setWordWrap(true);
+    layout->addWidget(text);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
+QLabel *aboutText(const QString &html)
+{
+    auto *text = new QLabel;
+    text->setTextFormat(Qt::RichText);
+    text->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    text->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    text->setWordWrap(true);
+    text->setOpenExternalLinks(true);
+    text->setText(html);
+    return text;
+}
+
+void setLicenseText(QTextBrowser *browser, QString text)
+{
+    text.replace("\r\n", "\n").replace('\r', '\n');
+    browser->setPlainText(text);
+    static const QRegularExpression links(QStringLiteral(
+        R"link(https?://[^\s<>"'()\[\]{}]+|(?:mailto:)?[\w.%+-]+@[\w.-]+\.[a-zA-Z]{2,})link"));
+    auto matches = links.globalMatch(text);
+    QTextCursor cursor(browser->document());
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        QString target = match.captured();
+        while (!target.isEmpty() && QStringLiteral(".,;:!?").contains(target.back()))
+            target.chop(1);
+        cursor.setPosition(match.capturedStart());
+        cursor.setPosition(match.capturedStart() + target.size(), QTextCursor::KeepAnchor);
+        QTextCharFormat link;
+        link.setAnchor(true);
+        link.setAnchorHref(target.startsWith("http") || target.startsWith("mailto:")
+                               ? target : "mailto:" + target);
+        link.setForeground(browser->palette().link());
+        link.setFontUnderline(true);
+        cursor.mergeCharFormat(link);
+    }
+}
+
+void showAbout()
+{
+    QDialog dialog;
+    dialog.setWindowTitle("О программе Swatch");
+    dialog.resize(750, 490);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *header = new QHBoxLayout;
+    const QDir runtime(QCoreApplication::applicationDirPath());
+    const QPixmap artwork(runtime.filePath("icons/about.png"));
+    auto *appIcon = new QLabel;
+    auto icon = dialog.windowIcon().pixmap(32, 32);
+    if (icon.isNull())
+        icon = artwork.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    appIcon->setPixmap(icon);
+    header->addWidget(appIcon);
+#ifdef Q_OS_WIN
+    const QString platform = "Windows";
+#else
+    const QString platform = "Linux";
+#endif
+    auto *title = new QLabel(QStringLiteral("<h2>Swatch для %1 v%2</h2>")
+                             .arg(platform, QStringLiteral(SWATCH_VERSION).toHtmlEscaped()));
+    header->addWidget(title, 1);
+    layout->addLayout(header);
+    auto *tabs = new QTabWidget;
+    layout->addWidget(tabs, 1);
+
+    auto *overview = new QWidget;
+    auto *overviewLayout = new QHBoxLayout(overview);
+    overviewLayout->setContentsMargins(16, 16, 16, 16);
+    overviewLayout->setSpacing(18);
+    auto *picture = new QLabel;
+    picture->setAccessibleName("Изображение приложения Swatch");
+    picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
+    overviewLayout->addWidget(aboutText(
+        "<p style='line-height:145%'>Программа <b>Swatch</b> следит за изменениями файлов проекта, "
+        "автоматически компилирует SCSS в CSS при их изменении, и обновляет открытую страницу "
+        "проекта в браузере.</p>"
+        "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
+        "<p>Автор: Максим Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>, 2026</p>"
+        "<p>Авторское право &copy; 2026, Максим Живлюк</p>"), 1);
+    tabs->addTab(overview, "О программе");
+
+    auto *software = aboutText(QStringLiteral(
+        "<ul style='margin:0'>"
+        "<li style='line-height:145%'><b>Dart Sass</b> — компиляция SCSS в CSS.</li>"
+        "<li style='line-height:145%'><b>Lightning CSS</b> — постобработка CSS.</li>"
+        "<li style='line-height:145%'><b>Autoprefixer, PostCSS, Browserslist и Node.js</b> — добавление браузерных префиксов.</li>"
+        "<li style='line-height:145%'><b>Qt %1</b> — окна настроек, справки и журнала.</li>"
+        "<li style='line-height:145%'><b>GLib, libevent, libcurl и json-c</b> — обработка событий, HTTP и конфигурации.</li>"
+        "<li style='line-height:145%'><b>KDE Breeze</b> — часть значков интерфейса.</li>"
+        "</ul>").arg(QLibraryInfo::version().toString()));
+    auto softwareFont = software->font();
+    if (softwareFont.pointSizeF() > 0)
+        softwareFont.setPointSizeF(softwareFont.pointSizeF() * 1.1);
+    else
+        softwareFont.setPixelSize(qRound(softwareFont.pixelSize() * 1.1));
+    software->setFont(softwareFont);
+    software->setContentsMargins(20, 12, 20, 12);
+    tabs->addTab(software, "Используемое ПО");
+
+    auto *licenses = new QWidget;
+    auto *licenseLayout = new QVBoxLayout(licenses);
+    auto *licenseChoice = new QComboBox;
+    licenseChoice->setAccessibleName("Лицензия");
+    auto *licenseText = new QTextBrowser;
+    licenseText->setOpenExternalLinks(true);
+    licenseText->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    licenseLayout->addWidget(licenseChoice);
+    licenseLayout->addWidget(licenseText, 1);
+    const QStringList docRoots = {"doc/", "../doc/", "../../share/doc/swatch-site/", "../licenses/"};
+    const struct { const char *label; const char *name; } notices[] = {
+        {"Dart Sass", "dart-sass-LICENSE.txt"}, {"Lightning CSS", "lightningcss-NOTICES.txt"},
+        {"json-c", "json-c-LICENSE.txt"}, {"libevent", "libevent-LICENSE.txt"},
+        {"KDE Breeze", "breeze-icons-NOTICE.txt"},
+        {"GNU LGPL 3.0", "LGPL-3.0.txt"}, {"GNU GPL 3.0", "GPL-3.0.txt"}
+    };
+    const auto addLicense = [&](const QString &label, const QString &path) {
+        if (QFileInfo(path).isReadable())
+            licenseChoice->addItem(label, path);
+    };
+    for (const auto &notice : notices) {
+        for (const QString &root : docRoots) {
+            const QString path = runtime.filePath(root + notice.name);
+            if (QFileInfo(path).isReadable()) {
+                addLicense(notice.label, path);
+                break;
+            }
+        }
+    }
+    addLicense("Node.js", runtime.filePath("autoprefixer/Node.js-LICENSE.txt"));
+    addLicense("Node.js", runtime.filePath("../licenses/Node.js-LICENSE.txt"));
+    for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist")})
+        addLicense(component, runtime.filePath("autoprefixer/node_modules/" + component + "/LICENSE"));
+    addLicense("Qt Base (LGPL 3.0)", runtime.filePath("../licenses/qt6-base/LGPL-3.0-only.txt"));
+    const auto updateLicense = [licenseChoice, licenseText] {
+        QFile file(licenseChoice->currentData().toString());
+        if (file.open(QIODevice::ReadOnly))
+            setLicenseText(licenseText, QString::fromUtf8(file.readAll()));
+        else
+            licenseText->setPlainText("Тексты лицензий доступны в документации к Swatch.");
+    };
+    QObject::connect(licenseChoice, &QComboBox::currentIndexChanged, licenses, updateLicense);
+    updateLicense();
+    tabs->addTab(licenses, "Лицензии");
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
+}
+
 class SettingsPage : public QScrollArea
 {
 public:
@@ -112,28 +304,52 @@ public:
         setFrameShape(QFrame::NoFrame);
         setWidgetResizable(true);
         auto *contents = new QWidget;
-        auto *layout = new QVBoxLayout(contents);
-        form = new QFormLayout;
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        form->setVerticalSpacing(baseSpacing);
-        layout->addLayout(form);
-        if (!fillHeight)
+        layout = new QVBoxLayout(contents);
+        layout->setSpacing(14);
+        if (!fillHeight) {
+            form = makeForm(contents);
             layout->addStretch(1);
+        }
         setWidget(contents);
     }
 
-    QFormLayout *form;
+    QFormLayout *addSection(const QString &title, int stretch)
+    {
+        auto *section = new QGroupBox(title);
+        auto *sectionForm = makeForm(section);
+        layout->addWidget(section, stretch);
+        return sectionForm;
+    }
+
+    QFormLayout *form = nullptr;
 
 protected:
     void resizeEvent(QResizeEvent *event) override
     {
-        form->setVerticalSpacing(baseSpacing);
+        for (auto *entry : forms)
+            entry->setVerticalSpacing(baseSpacing);
         const int freeHeight = event->size().height() - widget()->sizeHint().height();
-        form->setVerticalSpacing(baseSpacing + qBound(0, freeHeight / 32, extraSpacing));
+        for (auto *entry : forms)
+            entry->setVerticalSpacing(baseSpacing + qBound(0, freeHeight / 32, extraSpacing));
         QScrollArea::resizeEvent(event);
     }
 
 private:
+    QFormLayout *makeForm(QWidget *container)
+    {
+        auto *entry = new QFormLayout;
+        entry->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        entry->setVerticalSpacing(baseSpacing);
+        if (container->layout())
+            static_cast<QVBoxLayout *>(container->layout())->addLayout(entry);
+        else
+            container->setLayout(entry);
+        forms.append(entry);
+        return entry;
+    }
+
+    QVBoxLayout *layout;
+    QList<QFormLayout *> forms;
     const int baseSpacing;
     const int extraSpacing;
 };
@@ -233,20 +449,23 @@ public:
     {
         const QString project = stringValue(member(config, "name"), fallback);
         setWindowTitle((creating ? QString("Новый проект Swatch — %1") : QString("Настройки Swatch — %1")).arg(project));
-        resize(700, 590);
+        resize(850, 650);
         auto *layout = new QVBoxLayout(this);
         auto *tabs = new QTabWidget;
         layout->addWidget(tabs, 1);
 
-        auto *build = page(tabs, "Сборка SCSS", "code-context", true);
+        auto *mainPage = new SettingsPage(true);
+        tabs->addTab(mainPage, settingsIcon("code-context"), "Основные настройки");
+        auto *general = mainPage->addSection("Общие настройки", 0);
+        auto *build = mainPage->addSection("Настройка SCSS", 1);
         name = new QLineEdit(stringValue(member(config, "name")));
         name->setPlaceholderText(fallback);
-        build->addRow("Имя проекта", name);
-        projectRoot = directoryField(build, "Основная папка проекта",
+        general->addRow("Имя проекта", name);
+        projectRoot = directoryField(general, "Основная папка проекта",
             stringValue(member(config, "projectRoot"), QDir::toNativeSeparators(QFileInfo(path).absolutePath())), true);
         projectRoot->setToolTip("Папка, от которой отсчитываются относительные пути SCSS, CSS и Live Reload.");
         description = new QLineEdit(stringValue(member(config, "description")));
-        build->addRow("Описание проекта", description);
+        general->addRow("Описание проекта", description);
         watch = directoryField(build, "Папка SCSS", stringValue(member(config, "watch")));
 
         targets = new QTableWidget(0, 2);
@@ -274,7 +493,8 @@ public:
         chooseOutput->setEnabled(false);
         rowButtons->addWidget(chooseInput);
         rowButtons->addWidget(chooseOutput);
-        build->addRow(rowButtons);
+        rowButtons->addStretch(1);
+        build->setLayout(build->rowCount(), QFormLayout::FieldRole, rowButtons);
         connect(add, &QPushButton::clicked, this, [this] {
             addTarget({}, {});
             const int row = targets->rowCount() - 1;
@@ -429,6 +649,32 @@ public:
         hint->setWordWrap(true);
         layout->addWidget(hint);
         auto *buttons = new QHBoxLayout;
+        auto *help = new QPushButton("Справка");
+        const QString iconDirectory = QCoreApplication::applicationDirPath() + "/icons/";
+        const char *helpIcon = help->iconSize().width() >= 22 ? "help-about" : "16/help-about";
+        help->setIcon(QIcon(iconDirectory + helpIcon + iconExtension()));
+        help->setShortcut(QKeySequence(Qt::Key_F1));
+        help->setToolTip("Справка по текущей вкладке (F1)");
+        buttons->addWidget(help);
+        connect(help, &QPushButton::clicked, this, [this, tabs] {
+            static const char *const topics[] = {
+                "Основная папка проекта задаёт точку отсчёта для относительных путей. "
+                "В таблице «Файлы сборки» укажи исходный SCSS и готовый CSS для каждой пары. "
+                "Если исходники лежат отдельно, можно использовать абсолютные пути.",
+                "Выбери читаемый или компактный CSS. Для читаемого вывода можно задать тип и размер отступа. "
+                "Карты исходников помогают найти исходную строку SCSS в инструментах браузера.",
+                "Укажи исходный адрес работающего сайта и свободный локальный порт. "
+                "Для автоматического обновления открой ссылку «Адрес для браузера». "
+                "Папка наблюдения и список расширений определяют, какие изменения заметит Swatch.",
+                "Здесь можно управлять уведомлениями, значком в трее и списком предупреждений Sass, "
+                "которые не нужно выводить.",
+                "Выбери Lightning CSS или Autoprefixer и укажи целевые браузеры в поле Browserslist. "
+                "Пункт «Без постобработки» оставляет только компиляцию Sass."
+            };
+            const int index = tabs->currentIndex();
+            if (index >= 0 && index < int(sizeof topics / sizeof *topics))
+                showSettingsHelp(this, tabs->tabText(index), QString::fromUtf8(topics[index]));
+        });
         buttons->addStretch();
         if (!creating) {
             auto *newProject = new QPushButton(settingsIcon("folder-new"), "Новый проект…");
@@ -453,13 +699,14 @@ public:
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         layout->addLayout(buttons);
         saveButton->setDefault(true);
+        resize(qMax(this->width(), tabs->tabBar()->sizeHint().width() + 48), height());
         baseline = values();
     }
 
 private:
-    QFormLayout *page(QTabWidget *tabs, const QString &title, const QString &icon, bool fillHeight = false)
+    QFormLayout *page(QTabWidget *tabs, const QString &title, const QString &icon)
     {
-        auto *scroll = new SettingsPage(fillHeight);
+        auto *scroll = new SettingsPage(false);
         tabs->addTab(scroll, settingsIcon(icon), title);
         return scroll->form;
     }
@@ -876,14 +1123,18 @@ int main(int argc, char **argv)
     char *qtArgs[] = {argv[0], nullptr};
     QApplication app(qtArgc, qtArgs);
 #endif
+    app.setApplicationName("Swatch");
+    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
+    if (arguments.size() == 2 && arguments[1] == "--about") {
+        showAbout();
+        return 0;
+    }
     const bool creating = arguments.size() == 2 && arguments[1] == "--new-project";
     const bool fromTray = arguments.size() == 4 && arguments[3] == "--from-tray";
     if (!creating && arguments.size() != 3 && !fromTray)
         return 1;
     const QString path = creating ? QString() : QFileInfo(arguments[1]).canonicalFilePath();
     const QString fallback = creating ? QString() : arguments[2];
-    app.setApplicationName("Swatch");
-    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
     if (creating) {
         newProject();
         return 0;

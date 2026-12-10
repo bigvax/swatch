@@ -22,14 +22,14 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.11
+## Скачать Swatch 0.3.12
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-site_0.3.11-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-linux-x86_64.tar.gz) |
-| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.11/swatch-0.3.11-win-x64-setup.exe) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-site_0.3.12-5_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-linux-x86_64-r5.tar.gz) |
+| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-r5.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.12/swatch-0.3.12-win-x64-setup-r5.exe) |
 
-[Страница релиза v0.3.11](https://github.com/bigvax/swatch/releases/tag/v0.3.11)
+[Страница релиза v0.3.12](https://github.com/bigvax/swatch/releases/tag/v0.3.12)
 
 В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe` либо установи
 Swatch через Inno Setup и открой его из меню «Пуск». Dart Sass, Lightning CSS
