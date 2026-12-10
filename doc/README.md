@@ -6,6 +6,8 @@
 
 ## Windows x64
 
+Swatch проверен на **MS Windows 11 26H2**.
+
 - [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-r3.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
@@ -229,7 +231,8 @@ Swatch использует StatusNotifierItem в KDE Plasma, Xfce, GNOME с
 командой `swatch --settings`, может перезапустить работающую фоновую службу.
 При обычном сохранении параметры применяются при следующем запуске.
 
-Swatch проверен на Lubuntu 26.10 с LXQt. Пакет 0.2.28 также проверен
+Swatch проверен на Lubuntu 26.10 с LXQt и Xubuntu 26.10 с **Xfce**.
+Пакет 0.2.28 также проверен
 на Ubuntu 26.10 с GNOME, включая трей, журнал, уведомления и Live Reload.
 
 В GNOME без расширения и в других сессиях без совместимого трея Swatch

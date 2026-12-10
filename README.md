@@ -36,6 +36,8 @@ Swatch помогает разрабатывать сайты локально �
 Swatch через Inno Setup и открой его из меню «Пуск». Dart Sass, Lightning CSS
 и Node.js с Autoprefixer входят в обе Windows-сборки.
 
+Swatch проверен на **MS Windows 11 26H2**.
+
 ## Рабочие столы Linux
 
 Swatch работает в KDE Plasma, GNOME, Xfce и LXQt, а также в других окружениях.
@@ -43,7 +45,8 @@ Swatch работает в KDE Plasma, GNOME, Xfce и LXQt, а также в д�
 В окружениях без совместимого трея статус проекта отображается в системных
 уведомлениях. Список проверенных окружений может пополняться.
 
-Swatch проверен на **Ubuntu 26.10 с GNOME, Kubuntu 26.10 с KDE, Lubuntu 26.10 с LXQt.**
+Swatch проверен на **Ubuntu 26.10 с GNOME, Kubuntu 26.10 с KDE,
+Lubuntu 26.10 с LXQt и Xubuntu 26.10 с Xfce**.
 
 Работают значок и меню в трее, журнал проекта, системные уведомления и Live Reload после изменения SCSS.
 
