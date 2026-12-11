@@ -54,7 +54,7 @@ Maintainer: $maintainer
 Section: devel
 Priority: optional
 Installed-Size: $size
-Depends: libc6 (>= 2.39), libcurl4t64, libglib2.0-0t64, libqt6core6t64 (>= $qt.0), libqt6gui6 (>= $qt.0), libqt6widgets6 (>= $qt.0), libgcc-s1, libstdc++6$extra_depends
+Depends: libc6 (>= 2.39), libcurl4t64, libglib2.0-0t64, libqt6core6t64 (>= $qt.0), libqt6gui6 (>= $qt.0), libqt6widgets6 (>= $qt.0), libqt6svg6 (>= $qt.0), libgcc-s1, libstdc++6$extra_depends
 Recommends: libnotify-bin, librsvg2-common, xdg-utils
 Suggests: qt6-wayland, qt6-svg-plugins
 Description: SCSS watcher and live reload proxy

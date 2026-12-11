@@ -36,6 +36,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include "breeze_icons.h"
 #include "settings_json.h"
 #include "php_log.h"
 #include "log_file_reader.h"
@@ -337,24 +338,15 @@ protected:
     }
 
 private:
-    QIcon actionIcon(const QString &name) const
-    {
-        static const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
-        const bool dark = qGray(palette().color(QPalette::Window).rgb()) <
-                          qGray(palette().color(QPalette::WindowText).rgb());
-        return QIcon(QCoreApplication::applicationDirPath() + "/icons/settings/" +
-                     (dark ? "dark/" : "light/") + name + (svgSupported ? ".svg" : ".png"));
-    }
-
     void updateIcons()
     {
-        copy->setIcon(actionIcon("edit-copy"));
-        latest->setIcon(actionIcon("go-bottom"));
-        selectAll->setIcon(actionIcon(checkedRows() ? "edit-select-none" : "edit-select-all"));
-        removeSelected->setIcon(actionIcon("edit-delete"));
-        clear->setIcon(actionIcon("edit-clear-history"));
-        hideDetails->setIcon(actionIcon("window-close"));
-        detailIcon->setPixmap(actionIcon("document-properties").pixmap(16, 16));
+        copy->setIcon(swatch::breezeIcon("edit-copy"));
+        latest->setIcon(swatch::breezeIcon("go-bottom"));
+        selectAll->setIcon(swatch::breezeIcon(checkedRows() ? "edit-select-none" : "edit-select-all"));
+        removeSelected->setIcon(swatch::breezeIcon("edit-delete"));
+        clear->setIcon(swatch::breezeIcon("edit-clear-history"));
+        hideDetails->setIcon(swatch::breezeIcon("window-close"));
+        detailIcon->setPixmap(swatch::breezeIcon("document-properties").pixmap(16, 16));
     }
 
     template<typename Update>
@@ -794,7 +786,7 @@ private:
         const auto selectionAction = checked ? QStringLiteral("Отменить выбор") : QStringLiteral("Выбрать все");
         if (selectAll->text() != selectionAction) {
             selectAll->setText(selectionAction);
-            selectAll->setIcon(actionIcon(checked ? "edit-select-none" : "edit-select-all"));
+            selectAll->setIcon(swatch::breezeIcon(checked ? "edit-select-none" : "edit-select-all"));
         }
         selectAll->setToolTip(checked ? QStringLiteral("Снять все отметки, включая скрытые фильтром") :
                                        QStringLiteral("Отметить все записи, видимые с текущим фильтром"));

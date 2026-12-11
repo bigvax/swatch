@@ -6,12 +6,13 @@ WIN_WINDRES ?= windres
 WIN_BUILD ?= build/windows
 SWATCH_VERSION ?= $(shell sed -n '1s/^# Swatch //p' doc/README.md)
 WIN_LIGHTNING ?= src/vendor/lib/lightningcss_c_bindings.dll
+ICON_HEADERS := src/breeze_icons.h src/breeze_svg.h
 
 QT := $(WIN_PREFIX)/include/qt6
-CPPFLAGS += -I$(WIN_PREFIX)/include -I$(QT) -I$(QT)/QtCore -I$(QT)/QtGui -I$(QT)/QtWidgets -I$(QT)/QtNetwork
+CPPFLAGS += -I$(WIN_PREFIX)/include -I$(QT) -I$(QT)/QtCore -I$(QT)/QtGui -I$(QT)/QtWidgets -I$(QT)/QtNetwork -I$(QT)/QtSvg
 CXXFLAGS += -O2 -std=c++17 -Wall -Wextra
 GLIB_FLAGS := -I$(WIN_PREFIX)/include/glib-2.0 -I$(WIN_PREFIX)/lib/glib-2.0/include
-QT_LIBS := -L$(WIN_PREFIX)/lib -lQt6Widgets -lQt6Gui -lQt6Core
+QT_LIBS := -L$(WIN_PREFIX)/lib -lQt6Svg -lQt6Widgets -lQt6Gui -lQt6Core
 JSON_LIB := $(WIN_PREFIX)/lib/libjson-c.a
 WATCHER_LIBS := -lQt6Network -lglib-2.0 -levent -lcurl -lws2_32 $(JSON_LIB)
 
@@ -22,7 +23,7 @@ all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-se
 $(WIN_BUILD):
 	mkdir -p $@
 
-$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/settings_json.h src/settings_protocol.h Makefile.windows doc/README.md | $(WIN_BUILD)
+$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(GLIB_FLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -c $< -o $@
 
 $(WIN_BUILD)/css_format.o: src/css_format.c src/css_format.h | $(WIN_BUILD)
@@ -43,10 +44,10 @@ $(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $
 $(WIN_BUILD)/%-icon.o: src/%.rc src/icons/%.ico Makefile.windows | $(WIN_BUILD)
 	$(WIN_WINDRES) --preprocessor "$(WIN_CC)" --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -I src -i $< -o $@
 
-$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp $(WIN_BUILD)/swatch-settings-icon.o src/settings_json.h src/settings_protocol.h Makefile.windows doc/README.md | $(WIN_BUILD)
+$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp $(WIN_BUILD)/swatch-settings-icon.o src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
 
-$(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp $(WIN_BUILD)/swatch-log-icon.o src/php_log.h src/log_file_reader.h src/settings_json.h Makefile.windows | $(WIN_BUILD)
+$(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp $(WIN_BUILD)/swatch-log-icon.o src/php_log.h src/log_file_reader.h src/settings_json.h $(ICON_HEADERS) Makefile.windows | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
 
 $(WIN_BUILD)/launcher/swatch.exe: src/windows_launcher.c | $(WIN_BUILD)

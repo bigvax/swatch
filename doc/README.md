@@ -45,11 +45,13 @@ Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer вхо�
 находятся в `build/`. Сборка рассчитана на Linux x86‑64 с glibc 2.39
 или новее.
 Основной бинарник использует системные libcurl и GLib/GIO (пакеты `libcurl4t64` и
-`libglib2.0-0t64` в Kubuntu). Для окна журнала нужны Qt 6 Widgets
-(пакет `libqt6widgets6`, а для Wayland в Ubuntu — `qt6-wayland`).
-Для растеризации SVG в меню используется GdkPixbuf с SVG-загрузчиком,
-когда он доступен. Значок окна Qt использует SVG-плагин
-(пакет `qt6-svg-plugins` в Ubuntu).
+`libglib2.0-0t64` в Kubuntu). Для окон настроек и журнала нужны Qt 6 Widgets и Qt 6 SVG
+(пакеты `libqt6widgets6` и `libqt6svg6`, для Wayland — `qt6-wayland`).
+Значки Breeze в окнах используют цвета текущей палитры Qt. Меню трея
+использует цвета KDE или оформление рабочего стола из XDG Desktop Portal.
+Без портала Swatch учитывает тему GTK или Xfce. Для растеризации SVG в меню
+нужен GdkPixbuf с SVG-загрузчиком (`librsvg2-common`). Если он недоступен,
+панель выбирает значки из системной темы.
 Если окно журнала не запускается, Swatch открывает журнал в терминале.
 
 ```bash
@@ -376,7 +378,7 @@ Swatch корректирует колонки в карте исходнико�
 
 ```bash
 sudo apt install build-essential pkg-config libjson-c-dev libevent-dev \
-  libcurl4-openssl-dev libglib2.0-dev qt6-base-dev
+  libcurl4-openssl-dev libglib2.0-dev qt6-base-dev qt6-svg-dev
 ```
 
 Выполни `make` в корне проекта. Результат — `build/swatch`, `build/swatch-log` и `build/swatch-settings`.
