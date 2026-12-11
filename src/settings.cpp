@@ -222,6 +222,7 @@ void showAbout()
         "проекта в браузере.</p>"
         "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
         "<p>Автор: Максим Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>, 2026</p>"
+        "<p>Код Swatch распространяется по <a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии MIT</a></p>"
         "<p>Авторское право &copy; 2026, Максим Живлюк</p>"), 1);
     tabs->addTab(overview, "О программе");
 
@@ -252,8 +253,9 @@ void showAbout()
     licenseText->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     licenseLayout->addWidget(licenseChoice);
     licenseLayout->addWidget(licenseText, 1);
-    const QStringList docRoots = {"doc/", "../doc/", "../../share/doc/swatch-site/", "../licenses/"};
+    const QStringList docRoots = {"doc/", "../doc/", "../../share/doc/swatch-site/", "../licenses/", "", "../"};
     const struct { const char *label; const char *name; } notices[] = {
+        {"Swatch (MIT)", "LICENSE"},
         {"Dart Sass", "dart-sass-LICENSE.txt"}, {"Lightning CSS", "lightningcss-NOTICES.txt"},
         {"json-c", "json-c-LICENSE.txt"}, {"libevent", "libevent-LICENSE.txt"},
         {"KDE Breeze", "breeze-icons-NOTICE.txt"},

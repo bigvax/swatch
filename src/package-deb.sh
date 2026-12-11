@@ -26,7 +26,7 @@ swatch_read_modules build
 for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
         install-common.sh|install.sh) ;;
-        doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
+        LICENSE|doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
         swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;
         *) install -D -m 0644 "build/$path" "$runtime/$path" ;;

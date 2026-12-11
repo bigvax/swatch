@@ -108,6 +108,7 @@ def main():
         shutil.copy2(repo / "doc/WINDOWS.md", package / "README-Windows.md")
         licenses = package / "licenses"
         shutil.copytree(args.qt / "share/licenses", licenses)
+        shutil.copy2(repo / "LICENSE", licenses / "LICENSE")
         shutil.copy2(args.node / "LICENSE", licenses / "Node.js-LICENSE.txt")
         for copyright_file in (args.qt / "share/icu").glob("*/LICENSE"):
             shutil.copy2(copyright_file, licenses / "ICU-LICENSE.txt")

@@ -12,11 +12,11 @@ stage=$(mktemp -d dist/.tar.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 tree="$stage/swatch"
 mkdir -p "$tree/build"
-cp -a -- Makefile Makefile.windows README.md install.sh doc src "$tree/"
+cp -a -- Makefile Makefile.windows LICENSE README.md install.sh doc src "$tree/"
 rm -rf -- "$tree/src/autoprefixer/node_modules"
 for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
-        doc/*|install.sh|install-common.sh) continue ;;
+        LICENSE|doc/*|install.sh|install-common.sh) continue ;;
     esac
     mkdir -p "$tree/build/$(dirname -- "$path")"
     cp -p -- "build/$path" "$tree/build/$path"

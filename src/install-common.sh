@@ -1,6 +1,7 @@
 # Общие пути и список файлов для установщика и сборки пакета.
 swatch_marker='Swatch: managed user installation v1'
 swatch_files=(
+    LICENSE
     swatch swatch-log swatch-settings projects.json swatch.default.json
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
