@@ -8,6 +8,7 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-win-x64-setup.exe).
 - [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.

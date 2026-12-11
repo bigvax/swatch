@@ -30,12 +30,12 @@ Swatch помогает разрабатывать сайты локально �
 | Платформа | Пакеты |
 | --- | --- |
 | Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-site_0.3.17-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-linux-x86_64.tar.gz) |
-| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-win-x64.zip) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.17/swatch-0.3.17-win-x64.zip) |
 
 [Страница релиза v0.3.17](https://github.com/bigvax/swatch/releases/tag/v0.3.17)
 
-В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe`. Dart Sass, Lightning CSS
-и Node.js с Autoprefixer входят в Windows-сборку.
+Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
+Dart Sass, Lightning CSS и Node.js с Autoprefixer входят в сборки для Windows.
 
 Swatch проверен на **MS Windows 11 26H2**.
 
