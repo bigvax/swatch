@@ -1083,7 +1083,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     }
     tray_update(tray, true, server != NULL);
     printf("Слежу за SCSS в %s\n", directory);
-    bool hard_reload = server && reload_after_build(live);
+    bool reload_css = server && reload_after_build(live);
     const char *php_log = string(config, "phpErrorLog");
     struct php_log_watch php_watch;
     php_log_watch_start(&php_watch, php_log);
@@ -1093,8 +1093,8 @@ static bool watch(json_object *config, char *directory, const char *project, str
     long long scss_at = 0, pages_at = 0;
     if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes))
         ok = false;
-    if (hard_reload && ready_css)
-        live_notify(server, RELOAD_HARD);
+    if (ok && reload_css && ready_css && !pages_at)
+        live_notify(server, RELOAD_CSS);
     while (ok && !stopped) {
         long long next = scss_at && (!pages_at || scss_at < pages_at) ? scss_at : pages_at;
         if ((server || (php_log && *php_log)) && (!next || diagnostics_at < next))
@@ -1130,7 +1130,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
             ok = false;
             break;
         }
-        bool hard = false;
+        bool css_ready = false;
         long long now = milliseconds();
         if (now >= diagnostics_at) {
             char latest[2048];
@@ -1158,23 +1158,19 @@ static bool watch(json_object *config, char *directory, const char *project, str
                 ok = false;
                 break;
             }
-            hard = hard_reload && ready_css;
+            css_ready = reload_css && ready_css;
         }
-        if (hard) {
-            pages_at = 0;
-            puts("Live reload: обновление страницы после сборки CSS.");
-            if (g_hash_table_size(page_changes))
-                notify_project(config, project, "Файлы изменились. Live Reload обновил страницу.", false);
-            log_file_changes(page_changes, "Ok", "Live reload");
-            live_notify(server, RELOAD_HARD);
-        } else if (pages_at && now >= pages_at && (!scss_at || !hard_reload)) {
+        if (pages_at && (css_ready || (now >= pages_at && (!scss_at || !reload_css)))) {
             pages_at = 0;
             puts("Live reload: обновление страницы после изменения файлов.");
             if (g_hash_table_size(page_changes))
                 notify_project(config, project, "Файлы изменились. Live Reload обновил страницу.", false);
             log_file_changes(page_changes, "Ok", "Live reload");
-            live_notify(server, RELOAD_SOFT);
-        } else if (pages_at && scss_at && hard_reload && pages_at < scss_at) {
+            live_notify(server, RELOAD_PAGE);
+        } else if (css_ready) {
+            puts("Live reload: обновление стилей после сборки CSS.");
+            live_notify(server, RELOAD_CSS);
+        } else if (pages_at && scss_at && reload_css && pages_at < scss_at) {
             pages_at = scss_at;
         }
     }
