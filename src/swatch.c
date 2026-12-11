@@ -745,6 +745,7 @@ struct live_settings {
     size_t ignored_count, output_count;
     json_object *extensions;
     unsigned port;
+    bool lan;
 };
 
 struct watcher {
@@ -833,6 +834,10 @@ static struct live_settings live_settings(json_object *config, const char *base,
     if (!json_object_is_type(port, json_type_int) || number < 1 || number > 65535)
         fail("liveReload.port должен быть целым числом от 1 до 65535.");
     live.port = (unsigned)number;
+    json_object *lan = NULL;
+    if (json_object_object_get_ex(options, "lan", &lan) && !json_object_is_type(lan, json_type_boolean))
+        fail("liveReload.lan должен быть true или false.");
+    live.lan = json_object_get_boolean(lan);
     const char *directory = string(options, "watch");
     live.root = directory && *directory ? realpath(directory, NULL) : NULL;
     struct stat info;
@@ -1074,9 +1079,11 @@ static bool watch(json_object *config, char *directory, const char *project, str
     }
     struct live_server *server = NULL;
     if (live->proxy && watch_tree(&pages, live->root, live))
-        server = live_start(live->proxy, live->port);
+        server = live_start(live->proxy, live->port, live->lan);
     if (server) {
         printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
+        if (live->lan && !live_lan_available(server))
+            fprintf(stderr, "Error: LAN-предпросмотр недоступен. Проверь локальный IPv4-адрес и порт.\n");
     } else if (live->proxy) {
         const char *message = "Live reload не запущен. Наблюдение за SCSS продолжается.";
         fprintf(stderr, "Error: %s\n", message);

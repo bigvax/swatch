@@ -11,7 +11,7 @@ swatch_files=(
     icons/breeze/22/{data-error,data-information,data-success}.svg
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
-    doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt
+    doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt doc/qrcodegen-LICENSE.txt
     doc/breeze-icons-NOTICE.txt doc/GPL-3.0.txt doc/LGPL-3.0.txt
 )
 swatch_legacy_files=(

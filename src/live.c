@@ -1,9 +1,11 @@
 #define _GNU_SOURCE
 #include "live.h"
+#include "lan.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
 #else
+#include <netinet/in.h>
 #include <sys/socket.h>
 #endif
 #include <curl/curl.h>
@@ -46,6 +48,11 @@ struct transfer {
     GList *link;
 };
 
+struct lan_listener {
+    uint32_t address, mask;
+    char host[16];
+};
+
 struct live_server {
     struct event_base *loop;
     struct evhttp *http;
@@ -60,6 +67,7 @@ struct live_server {
     _Atomic(char *) error;
     uint64_t revision, first_revision, last_page;
     GQueue transfers, subscriptions;
+    GArray *lan;
 };
 
 static const char client[] =
@@ -479,8 +487,9 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
                       (destination && (!strcmp(destination, "style") || !strcmp(destination, "document"))) ||
                       (accept && strstr(accept, "text/html")));
     transfer->decode = !range;
-    char address[64], localhost[64];
-    snprintf(address, sizeof address, "http://127.0.0.1:%u", transfer->server->port);
+    char preview[64], loopback[64], localhost[64];
+    snprintf(preview, sizeof preview, "http://%s", evhttp_find_header(incoming, "Host"));
+    snprintf(loopback, sizeof loopback, "http://127.0.0.1:%u", transfer->server->port);
     snprintf(localhost, sizeof localhost, "http://localhost:%u", transfer->server->port);
     for (struct evkeyval *header = incoming->tqh_first; header; header = header->next.tqe_next) {
         const char *name = header->key, *value = header->value;
@@ -489,7 +498,8 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
             (transfer->fresh && (!strcasecmp(name, "If-None-Match") ||
                                  !strcasecmp(name, "If-Modified-Since") || !strcasecmp(name, "Cache-Control"))))
             continue;
-        const char *local = origin_prefix(value, address) ? address :
+        const char *local = origin_prefix(value, preview) ? preview :
+                            origin_prefix(value, loopback) ? loopback :
                             origin_prefix(value, localhost) ? localhost : NULL;
         if (local && (!strcasecmp(name, "Origin") || !strcasecmp(name, "Referer"))) {
             char *rewritten;
@@ -571,14 +581,39 @@ error:
     evhttp_send_error(request, 500, NULL);
 }
 
+static bool matches_authority(const char *host, const char *name, unsigned port)
+{
+    char authority[24];
+    snprintf(authority, sizeof authority, "%s:%u", name, port);
+    return !strcasecmp(host, authority) || (port == 80 && !strcasecmp(host, name));
+}
+
 static bool allowed_host(struct live_server *server, struct evhttp_request *request)
 {
     const char *host = evhttp_find_header(evhttp_request_get_input_headers(request), "Host");
-    char address[40], localhost[40];
-    snprintf(address, sizeof address, "127.0.0.1:%u", server->port);
-    snprintf(localhost, sizeof localhost, "localhost:%u", server->port);
-    return host && (!strcasecmp(host, address) || !strcasecmp(host, localhost) ||
-           (server->port == 80 && (!strcasecmp(host, "localhost") || !strcmp(host, "127.0.0.1"))));
+    if (!host)
+        return false;
+    struct evhttp_connection *connection = evhttp_request_get_connection(request);
+    evutil_socket_t fd = bufferevent_getfd(evhttp_connection_get_bufferevent(connection));
+    struct sockaddr_in local, peer;
+    ev_socklen_t length = sizeof local;
+    if (getsockname(fd, (struct sockaddr *)&local, &length) < 0 || local.sin_family != AF_INET)
+        return false;
+    uint32_t address = ntohl(local.sin_addr.s_addr);
+    if (address == INADDR_LOOPBACK)
+        return matches_authority(host, "127.0.0.1", server->port) || matches_authority(host, "localhost", server->port);
+
+    length = sizeof peer;
+    if (!server->lan || getpeername(fd, (struct sockaddr *)&peer, &length) < 0 || peer.sin_family != AF_INET)
+        return false;
+    uint32_t remote = ntohl(peer.sin_addr.s_addr);
+    for (guint i = 0; i < server->lan->len; ++i) {
+        const struct lan_listener *listener = &g_array_index(server->lan, struct lan_listener, i);
+        if (listener->address == address && matches_authority(host, listener->host, server->port) &&
+            lan_is_private(remote) && (remote & listener->mask) == (address & listener->mask))
+            return true;
+    }
+    return false;
 }
 
 static void incoming(struct evhttp_request *request, void *argument)
@@ -645,6 +680,8 @@ static void destroy(struct live_server *server)
     if (server->curl_initialized)
         curl_global_cleanup();
     g_free(atomic_load(&server->error));
+    if (server->lan)
+        g_array_unref(server->lan);
     g_free(server->origin);
     free(server->upstream);
     free(server);
@@ -657,7 +694,27 @@ static void *serve(void *argument)
     return NULL;
 }
 
-struct live_server *live_start(const char *upstream, unsigned port)
+static void bind_lan_address(const char *host, uint32_t address, uint32_t mask, void *data)
+{
+    struct live_server *server = data;
+    for (guint i = 0; i < server->lan->len; ++i)
+        if (g_array_index(server->lan, struct lan_listener, i).address == address)
+            return;
+    if (evhttp_bind_socket(server->http, host, (uint16_t)server->port) < 0) {
+        fprintf(stderr, "Live Reload: не удалось открыть %s:%u.\n", host, server->port);
+        return;
+    }
+    struct lan_listener listener = {.address = address, .mask = mask};
+    g_strlcpy(listener.host, host, sizeof listener.host);
+    g_array_append_val(server->lan, listener);
+}
+
+bool live_lan_available(const struct live_server *server)
+{
+    return server && server->lan && server->lan->len > 0;
+}
+
+struct live_server *live_start(const char *upstream, unsigned port, bool lan)
 {
     struct live_server *server = calloc(1, sizeof *server);
     if (!server)
@@ -699,6 +756,10 @@ struct live_server *live_start(const char *upstream, unsigned port)
     if (evhttp_bind_socket(server->http, "127.0.0.1", (uint16_t)port) < 0) {
         perror("Live reload: 127.0.0.1");
         goto error;
+    }
+    if (lan) {
+        server->lan = g_array_new(FALSE, FALSE, sizeof(struct lan_listener));
+        lan_foreach_address(bind_lan_address, server);
     }
     const struct timeval interval = {.tv_sec = 15};
     if (event_add(server->wake, NULL) < 0 || event_add(server->heartbeat, &interval) < 0)

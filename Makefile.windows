@@ -14,7 +14,8 @@ CXXFLAGS += -O2 -std=c++17 -Wall -Wextra
 GLIB_FLAGS := -I$(WIN_PREFIX)/include/glib-2.0 -I$(WIN_PREFIX)/lib/glib-2.0/include
 QT_LIBS := -L$(WIN_PREFIX)/lib -lQt6Svg -lQt6Widgets -lQt6Gui -lQt6Core
 JSON_LIB := $(WIN_PREFIX)/lib/libjson-c.a
-WATCHER_LIBS := -lQt6Network -lglib-2.0 -levent -lcurl -lws2_32 $(JSON_LIB)
+LAN_LIBS := -liphlpapi -lws2_32
+WATCHER_LIBS := -lQt6Network -lglib-2.0 -levent -lcurl $(LAN_LIBS) $(JSON_LIB)
 
 .PHONY: all
 all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-settings.exe $(WIN_BUILD)/swatch-log.exe \
@@ -29,23 +30,29 @@ $(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/cs
 $(WIN_BUILD)/css_format.o: src/css_format.c src/css_format.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
-$(WIN_BUILD)/live.o: src/live.c src/live.h | $(WIN_BUILD)
+$(WIN_BUILD)/live.o: src/live.c src/live.h src/lan.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
+
+$(WIN_BUILD)/lan.o: src/lan.c src/lan.h Makefile.windows | $(WIN_BUILD)
+	$(WIN_CC) $(CPPFLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
+
+$(WIN_BUILD)/qrcodegen.o: src/vendor/qrcodegen/qrcodegen.c src/vendor/qrcodegen/qrcodegen.h Makefile.windows | $(WIN_BUILD)
+	$(WIN_CC) $(CPPFLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
 $(WIN_BUILD)/lightning.o: src/lightning.c src/lightning.h src/lightningcss.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
-$(WIN_BUILD)/swatch.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
+$(WIN_BUILD)/swatch.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
 	$(WIN_CXX) -s -o $@ $^ $(QT_LIBS) $(WATCHER_LIBS)
 
-$(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
+$(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
 	$(WIN_CXX) -s -mwindows -o $@ $^ $(QT_LIBS) $(WATCHER_LIBS)
 
 $(WIN_BUILD)/%-icon.o: src/%.rc src/icons/%.ico Makefile.windows | $(WIN_BUILD)
 	$(WIN_WINDRES) --preprocessor "$(WIN_CC)" --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -I src -i $< -o $@
 
-$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp $(WIN_BUILD)/swatch-settings-icon.o src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
+$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp $(WIN_BUILD)/swatch-settings-icon.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/lan.h src/vendor/qrcodegen/qrcodegen.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB) $(LAN_LIBS)
 
 $(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp $(WIN_BUILD)/swatch-log-icon.o src/php_log.h src/log_file_reader.h src/settings_json.h $(ICON_HEADERS) Makefile.windows | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)

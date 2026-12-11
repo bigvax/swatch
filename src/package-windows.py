@@ -112,7 +112,8 @@ def main():
         for copyright_file in (args.qt / "share/icu").glob("*/LICENSE"):
             shutil.copy2(copyright_file, licenses / "ICU-LICENSE.txt")
         for name in ("breeze-icons-NOTICE.txt", "LGPL-3.0.txt", "GPL-3.0.txt", "json-c-LICENSE.txt",
-                     "lightningcss-NOTICES.txt", "dart-sass-LICENSE.txt", "libevent-LICENSE.txt"):
+                     "lightningcss-NOTICES.txt", "dart-sass-LICENSE.txt", "libevent-LICENSE.txt",
+                     "qrcodegen-LICENSE.txt"):
             shutil.copy2(repo / "doc" / name, licenses / name)
         with ZipFile(args.archive, "w", compression=ZIP_DEFLATED, compresslevel=6) as archive:
             for path in sorted(package.rglob("*")):

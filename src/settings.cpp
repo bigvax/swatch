@@ -19,18 +19,21 @@
 #include <QLibraryInfo>
 #include <QHeaderView>
 #include <QIcon>
+#include <QImage>
 #include <QImageReader>
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSpinBox>
@@ -52,8 +55,10 @@
 #endif
 
 #include "breeze_icons.h"
+#include "lan.h"
 #include "settings_protocol.h"
 #include "settings_json.h"
+#include "vendor/qrcodegen/qrcodegen.h"
 
 namespace {
 
@@ -202,6 +207,85 @@ private:
     QUrl url;
 };
 
+QPixmap lanQrCode(const QUrl &url)
+{
+    constexpr int version = 4, border = 4, scale = 4;
+    uint8_t work[qrcodegen_BUFFER_LEN_FOR_VERSION(version)], code[sizeof work];
+    if (url.isEmpty() || !qrcodegen_encodeText(url.toEncoded().constData(), work, code, qrcodegen_Ecc_MEDIUM,
+                                             qrcodegen_VERSION_MIN, version, qrcodegen_Mask_AUTO, true))
+        return {};
+
+    const int size = qrcodegen_getSize(code);
+    QImage image((size + 2 * border) * scale, (size + 2 * border) * scale, QImage::Format_RGB32);
+    image.fill(Qt::white);
+    QPainter painter(&image);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+            if (qrcodegen_getModule(code, x, y))
+                painter.fillRect((x + border) * scale, (y + border) * scale, scale, scale, Qt::black);
+    painter.end();
+    return QPixmap::fromImage(image);
+}
+
+void addLanPreview(QFormLayout *form, QCheckBox *live, QCheckBox *lan, QSpinBox *port)
+{
+    auto *panel = new QWidget;
+    auto *details = new QFormLayout(panel);
+    details->setContentsMargins(0, 0, 0, 0);
+    auto *hosts = new QComboBox;
+    details->addRow("Локальный IP", hosts);
+    auto *address = new BrowserLink("link");
+    address->setAccessibleName("Адрес для телефона");
+    details->addRow("Адрес для телефона", address);
+    auto *qr = new QLabel;
+    qr->setAccessibleName("QR-код для телефона");
+    details->addRow(QString(), qr);
+    auto *hint = new QLabel;
+    hint->setWordWrap(true);
+    details->addRow(hint);
+    form->addRow(panel);
+
+    const auto updateAddress = [=] {
+        QUrl url;
+        if (!hosts->currentText().isEmpty()) {
+            url.setScheme("http");
+            url.setHost(hosts->currentText());
+            url.setPort(port->value());
+        }
+        address->setUrl(url);
+        address->setToolTip(url.toDisplayString());
+        qr->setPixmap(lanQrCode(url));
+        details->setRowVisible(address, !url.isEmpty());
+        details->setRowVisible(qr, !url.isEmpty());
+        hint->setText(url.isEmpty() ? "Локальный IPv4-адрес не найден. Подключись к локальной сети."
+            : "Открой ссылку на телефоне в той же сети. Настройка применяется после перезапуска Swatch.");
+    };
+    const auto refresh = [=] {
+        const bool enabled = live->isChecked() && lan->isChecked();
+        form->setRowVisible(panel, enabled);
+        if (!enabled)
+            return;
+        QStringList addresses;
+        lan_foreach_address([](const char *text, uint32_t, uint32_t, void *data) {
+            static_cast<QStringList *>(data)->append(QString::fromLatin1(text));
+        }, &addresses);
+        addresses.removeDuplicates();
+        const QString selected = hosts->currentText();
+        const QSignalBlocker block(hosts);
+        hosts->clear();
+        hosts->addItems(addresses);
+        if (const int index = hosts->findText(selected); index >= 0)
+            hosts->setCurrentIndex(index);
+        details->setRowVisible(hosts, addresses.size() > 1);
+        updateAddress();
+    };
+    QObject::connect(live, &QCheckBox::toggled, panel, refresh);
+    QObject::connect(lan, &QCheckBox::toggled, panel, refresh);
+    QObject::connect(hosts, &QComboBox::currentTextChanged, panel, updateAddress);
+    QObject::connect(port, &QSpinBox::valueChanged, panel, updateAddress);
+    refresh();
+}
+
 void showSettingsHelp(QWidget *parent, const QString &topic, const QString &description)
 {
     QDialog dialog(parent);
@@ -322,6 +406,7 @@ void showAbout()
         {"Autoprefixer, PostCSS, Browserslist и\u00a0Node.js", "добавление браузерных префиксов."},
         {"Qt\u00a0" + QLibraryInfo::version().toString(), "окна настроек, справки и\u00a0журнала."},
         {"GLib, libevent, libcurl и\u00a0json-c", "обработка событий, HTTP и\u00a0конфигурации."},
+        {"QR Code Generator", "QR-коды для предпросмотра в локальной сети."},
         {"KDE\u00a0Breeze", "часть значков интерфейса."}
     };
     QString softwareHtml = QStringLiteral("<table width='100%' cellspacing='8' cellpadding='0'>");
@@ -356,6 +441,7 @@ void showAbout()
         {"Swatch\u00a0(MIT)", "LICENSE"},
         {"Dart\u00a0Sass", "dart-sass-LICENSE.txt"}, {"Lightning\u00a0CSS", "lightningcss-NOTICES.txt"},
         {"json-c", "json-c-LICENSE.txt"}, {"libevent", "libevent-LICENSE.txt"},
+        {"QR Code Generator", "qrcodegen-LICENSE.txt"},
         {"KDE\u00a0Breeze", "breeze-icons-NOTICE.txt"},
         {"GNU\u00a0LGPL\u00a03.0", "LGPL-3.0.txt"}, {"GNU\u00a0GPL\u00a03.0", "GPL-3.0.txt"}
     };
@@ -690,6 +776,8 @@ public:
         };
         connect(port, &QSpinBox::valueChanged, localAddress, updateAddress);
         updateAddress(port->value());
+        lan = checkbox(liveForm, "Разрешить предпросмотр в локальной сети", json_object_get_boolean(member(options, "lan")));
+        addLanPreview(liveForm, live, lan, port);
         liveWatch = directoryField(liveForm, "Папка наблюдения", stringValue(member(options, "watch"), "."));
         extensions = listField(liveForm, "Расширения файлов",
             liveEnabled ? listText(member(options, "extensions")) : ".php\n.html\n.htm\n.tpl\n.scss\n.css\n.js\n.mjs");
@@ -940,6 +1028,7 @@ private:
         if (live->isChecked()) {
             json_object_object_add(reload, "proxy", jsonString(proxy->text()));
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
+            json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
             json_object_object_add(reload, "watch", jsonString(liveWatch->text()));
             json_object_object_add(reload, "extensions", jsonList(extensions));
             json_object_object_add(reload, "ignore", jsonList(ignore));
@@ -1099,7 +1188,7 @@ private:
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QTableWidget *targets;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
-    QCheckBox *sourceMap, *live, *notifications, *errorNotifications, *tray, *removePrefixes;
+    QCheckBox *sourceMap, *live, *lan, *notifications, *errorNotifications, *tray, *removePrefixes;
     QSpinBox *port, *indentWidth, *indentTabs;
     QPlainTextEdit *extensions, *ignore, *warnings, *browsers, *autoBrowsers;
 };

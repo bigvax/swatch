@@ -55,6 +55,7 @@ struct LiveSettings {
     QString root;
     QSet<QString> extensions, outputs;
     QStringList excluded;
+    bool lan = false;
     bool afterBuild = false;
 
     bool ignores(const QString &path) const
@@ -119,6 +120,12 @@ bool readLiveSettings(json_object *options, Project &project, QString &error)
         return false;
     }
     live.port = unsigned(number);
+    json_object *lan = nullptr;
+    if (json_object_object_get_ex(options, "lan", &lan) && !json_object_is_type(lan, json_type_boolean)) {
+        error = "liveReload.lan должен быть true или false.";
+        return false;
+    }
+    live.lan = json_object_get_boolean(lan);
     const auto url = sourceSiteUrl(stringValue(member(options, "proxy")), project.name);
     if (url.isEmpty()) {
         error = "Укажи исходный адрес сайта HTTP или HTTPS без параметров запроса.";
@@ -821,9 +828,11 @@ private:
     {
         if (preview || project.live.upstream.isEmpty())
             return;
-        preview = live_start(project.live.upstream.constData(), project.live.port);
+        preview = live_start(project.live.upstream.constData(), project.live.port, project.live.lan);
         if (preview) {
             log("Live Reload: " + browserAddress() + " → " + QString::fromUtf8(project.live.upstream));
+            if (project.live.lan && !live_lan_available(preview))
+                reportError("LAN-предпросмотр недоступен. Проверь локальный IPv4-адрес и порт.");
         } else {
             const QString message = "Ошибка запуска Live Reload на " + browserAddress() +
                                     ". Проверь, свободен ли порт. Сборка SCSS продолжается.";
