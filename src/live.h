@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-enum reload_kind { RELOAD_NONE, RELOAD_SOFT, RELOAD_HARD };
+enum reload_kind { RELOAD_NONE, RELOAD_CSS, RELOAD_PAGE };
 struct live_server;
 
 struct live_server *live_start(const char *upstream, unsigned port);

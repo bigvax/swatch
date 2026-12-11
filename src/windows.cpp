@@ -648,8 +648,12 @@ public:
         pageTimer.setSingleShot(true);
         pageTimer.setInterval(200);
         connect(&pageTimer, &QTimer::timeout, this, [this] {
-            if (!waitingForBuild())
-                refreshPage(RELOAD_SOFT);
+            if (scanTimer.isActive()) {
+                scanTimer.stop();
+                checkChanges(worker.state() != QProcess::NotRunning);
+            }
+            if (!pageTimer.isActive() && !waitingForBuild())
+                refreshPage(RELOAD_PAGE);
         });
         connect(&worker, &QProcess::readyReadStandardOutput, this, [this] { log(QString::fromUtf8(worker.readAllStandardOutput())); });
         connect(&worker, &QProcess::readyReadStandardError, this, [this] { logBuildDiagnostics(); });
@@ -668,7 +672,7 @@ public:
                 timer.start();
             }
             if (preview && this->project.live.afterBuild && success && !timer.isActive()) {
-                refreshPage(RELOAD_HARD);
+                refreshPage(pagePending ? RELOAD_PAGE : RELOAD_CSS);
             } else if (pagePending && !waitingForBuild() && !pageTimer.isActive()) {
                 pageTimer.start();
             }
@@ -844,7 +848,7 @@ private:
 
     void refreshPage(enum reload_kind kind)
     {
-        if (!preview || (kind == RELOAD_SOFT && !pagePending))
+        if (!preview || (kind == RELOAD_PAGE && !pagePending))
             return;
         pagePending = false;
         pageTimer.stop();
@@ -852,7 +856,7 @@ private:
             notify("Файлы изменились. Live Reload обновил страницу.", false);
         logFileChanges(pageChanges, "Ok", "Live Reload");
         live_notify(preview, kind);
-        log(kind == RELOAD_HARD ? "Live Reload: обновление страницы после сборки CSS."
+        log(kind == RELOAD_CSS ? "Live Reload: обновление стилей после сборки CSS."
                                 : "Live Reload: обновление страницы после изменения файлов.");
     }
 

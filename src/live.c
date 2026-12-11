@@ -58,7 +58,7 @@ struct live_server {
     bool curl_initialized;
     atomic_int pending;
     _Atomic(char *) error;
-    uint64_t revision, last_hard;
+    uint64_t revision, first_revision, last_page;
     GQueue transfers, subscriptions;
 };
 
@@ -66,12 +66,29 @@ static const char client[] =
     "(() => {\n"
     "  const revision = document.currentScript.dataset.revision;\n"
     "  const changes = new EventSource('" LIVE_PATH "events?' + revision);\n"
-    "  changes.addEventListener('soft', () => { changes.close(); location.reload(); });\n"
-    "  changes.addEventListener('hard', async () => {\n"
-    "    changes.close();\n"
-    "    try { await fetch('" LIVE_PATH "hard', { method: 'POST', cache: 'no-store' }); }\n"
-    "    finally { location.reload(true); }\n"
+    "  const replacements = new Set();\n"
+    "  changes.addEventListener('css', (event) => {\n"
+    "    for (const link of replacements) link.remove();\n"
+    "    replacements.clear();\n"
+    "    for (const current of document.querySelectorAll('link[rel~=stylesheet][href]')) {\n"
+    "      if (current.disabled) continue;\n"
+    "      const url = new URL(current.href);\n"
+    "      if (url.origin !== location.origin) continue;\n"
+    "      url.searchParams.set('_swatch', event.lastEventId);\n"
+    "      const next = current.cloneNode();\n"
+    "      next.href = url.href;\n"
+    "      next.addEventListener('load', () => {\n"
+    "        if (replacements.delete(next)) current.remove();\n"
+    "      }, { once: true });\n"
+    "      next.addEventListener('error', () => {\n"
+    "        replacements.delete(next);\n"
+    "        next.remove();\n"
+    "      }, { once: true });\n"
+    "      replacements.add(next);\n"
+    "      current.after(next);\n"
+    "    }\n"
     "  });\n"
+    "  changes.addEventListener('soft', () => { changes.close(); location.reload(); });\n"
     "})();\n";
 
 static void send_text(struct evhttp_request *request, const char *type, const char *text)
@@ -96,6 +113,14 @@ static void send_event(struct subscription *subscription, const char *message)
         evhttp_send_reply_chunk(subscription->request, body);
         evbuffer_free(body);
     }
+}
+
+static void send_reload(struct subscription *subscription, enum reload_kind kind)
+{
+    char message[96];
+    snprintf(message, sizeof message, "id: %" PRIu64 "\nevent: %s\ndata: reload\n\n",
+             subscription->server->revision, kind == RELOAD_PAGE ? "soft" : "css");
+    send_event(subscription, message);
 }
 
 static void free_request_later(evutil_socket_t fd, short flags, void *request)
@@ -143,11 +168,13 @@ static void subscribe(struct live_server *server, struct evhttp_request *request
     evhttp_add_header(headers, "Cache-Control", "no-store");
     evhttp_send_reply_start(request, 200, NULL);
     send_event(subscription, ": Swatch\n\n");
-    if (query && strspn(query, "0123456789") == strlen(query)) {
-        uint64_t revision = strtoull(query, NULL, 10);
-        if (revision && revision != server->revision)
-            send_event(subscription, revision < server->last_hard || revision > server->revision
-                       ? "event: hard\ndata: reload\n\n" : "event: soft\ndata: reload\n\n");
+    const char *last_event = evhttp_find_header(evhttp_request_get_input_headers(request), "Last-Event-ID");
+    const char *seen = last_event && *last_event ? last_event : query;
+    if (seen && *seen && strspn(seen, "0123456789") == strlen(seen)) {
+        uint64_t revision = strtoull(seen, NULL, 10);
+        if (revision != server->revision)
+            send_reload(subscription, revision < server->first_revision || revision > server->revision ||
+                        revision < server->last_page ? RELOAD_PAGE : RELOAD_CSS);
     }
 }
 
@@ -176,11 +203,10 @@ static void wake_up(evutil_socket_t fd, short flags, void *argument)
     if (pending == RELOAD_NONE)
         return;
     server->revision++;
-    if (pending == RELOAD_HARD)
-        server->last_hard = server->revision;
+    if (pending == RELOAD_PAGE)
+        server->last_page = server->revision;
     for (GList *node = server->subscriptions.head; node; node = node->next)
-        send_event(node->data, pending == RELOAD_HARD ?
-                   "event: hard\ndata: reload\n\n" : "event: soft\ndata: reload\n\n");
+        send_reload(node->data, pending);
 }
 
 static bool named_token(const char *list, const char *name)
@@ -572,16 +598,6 @@ static void incoming(struct evhttp_request *request, void *argument)
         send_text(request, "text/javascript; charset=utf-8", client);
     } else if (method == EVHTTP_REQ_GET && !strncmp(uri, LIVE_PATH "events?", sizeof LIVE_PATH "events?" - 1)) {
         subscribe(server, request, uri + sizeof LIVE_PATH "events?" - 1);
-    } else if (method == EVHTTP_REQ_POST && !strcmp(uri, LIVE_PATH "hard")) {
-        const char *site = evhttp_find_header(evhttp_request_get_input_headers(request), "Sec-Fetch-Site");
-        if (site && strcmp(site, "same-origin")) {
-            evhttp_send_error(request, 403, NULL);
-            return;
-        }
-        struct evkeyvalq *headers = evhttp_request_get_output_headers(request);
-        evhttp_add_header(headers, "Clear-Site-Data", "\"cache\"");
-        evhttp_add_header(headers, "Cache-Control", "no-store");
-        evhttp_send_reply(request, 204, NULL, NULL);
     } else {
         evhttp_send_error(request, 404, NULL);
     }
@@ -655,7 +671,7 @@ struct live_server *live_start(const char *upstream, unsigned port)
     server->curl_initialized = true;
     evutil_secure_rng_get_bytes(&random, sizeof random);
     server->revision = ((uint64_t)random << 24) | 1;
-    server->last_hard = server->revision;
+    server->first_revision = server->revision;
     server->upstream = strdup(upstream);
     const char *path = strchr(strstr(upstream, "://") + 3, '/');
     server->origin = path ? g_strndup(upstream, (size_t)(path - upstream)) : g_strdup(upstream);
