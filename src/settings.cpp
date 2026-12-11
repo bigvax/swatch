@@ -216,13 +216,13 @@ void showAbout()
     picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
     overviewLayout->addWidget(aboutText(
-        "<p style='line-height:145%'><b>Swatch</b> следит за файлами локального сайта "
+        "<p style='line-height:110%'><b>Swatch</b> следит за файлами локального сайта "
         "и автоматически собирает CSS при изменении SCSS. При необходимости Swatch "
         "обрабатывает CSS с помощью Lightning CSS или Autoprefixer.</p>"
-        "<p>Live Reload применяет новые стили без перезагрузки страницы. "
+        "<p style='line-height:110%'>Live Reload применяет новые стили без перезагрузки страницы. "
         "При изменении PHP, шаблонов, HTML или JavaScript Swatch перезагружает страницу "
         "в браузере. Если одновременно изменился SCSS, Swatch сперва дожидается сборки.</p>"
-        "<p>Из трея можно открыть сайт, настройки и журнал проекта. "
+        "<p style='line-height:110%'>Из трея можно открыть сайт, настройки и журнал проекта. "
         "В журнале видны результаты сборки и ошибки Sass, а при подключении журнала PHP "
         "появляются и сообщения сервера.</p>"
         "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
