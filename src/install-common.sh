@@ -5,7 +5,7 @@ swatch_files=(
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
     autoprefixer/runner.cjs
-    icons/icon.svg icons/swatch-s.svg icons/about.png
+    icons/icon.svg icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.png
     icons/data-information.svg icons/data-error.svg icons/data-success.svg
     icons/play.svg icons/stop.svg icons/globe.svg icons/log.svg
     icons/refresh.svg icons/configure.svg icons/exit.svg

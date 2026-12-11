@@ -832,7 +832,9 @@ private:
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + QStringLiteral("/icons/icon.svg")));
+    const auto iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/icons/swatch-log");
+    const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
+    app.setWindowIcon(QIcon(iconPath + (svgSupported ? ".svg" : ".png")));
     QCoreApplication::setApplicationName(QStringLiteral("Swatch"));
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Журнал проекта Swatch"));

@@ -2,6 +2,7 @@
 WIN_PREFIX ?= /mingw64
 WIN_CXX ?= g++
 WIN_CC ?= gcc
+WIN_WINDRES ?= windres
 WIN_BUILD ?= build/windows
 SWATCH_VERSION ?= $(shell sed -n '1s/^# Swatch //p' doc/README.md)
 WIN_LIGHTNING ?= src/vendor/lib/lightningcss_c_bindings.dll
@@ -39,11 +40,14 @@ $(WIN_BUILD)/swatch.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_
 $(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
 	$(WIN_CXX) -s -mwindows -o $@ $^ $(QT_LIBS) $(WATCHER_LIBS)
 
-$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp src/settings_json.h src/settings_protocol.h Makefile.windows doc/README.md | $(WIN_BUILD)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $< $(QT_LIBS) $(JSON_LIB)
+$(WIN_BUILD)/%-icon.o: src/%.rc src/icons/%.ico Makefile.windows | $(WIN_BUILD)
+	$(WIN_WINDRES) --preprocessor "$(WIN_CC)" --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -I src -i $< -o $@
 
-$(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h Makefile.windows | $(WIN_BUILD)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -s -mwindows -o $@ $< $(QT_LIBS) $(JSON_LIB)
+$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp $(WIN_BUILD)/swatch-settings-icon.o src/settings_json.h src/settings_protocol.h Makefile.windows doc/README.md | $(WIN_BUILD)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
+
+$(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp $(WIN_BUILD)/swatch-log-icon.o src/php_log.h src/log_file_reader.h src/settings_json.h Makefile.windows | $(WIN_BUILD)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
 
 $(WIN_BUILD)/launcher/swatch.exe: src/windows_launcher.c | $(WIN_BUILD)
 	mkdir -p $(@D)

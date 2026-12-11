@@ -1146,7 +1146,7 @@ int main(int argc, char **argv)
     QApplication app(qtArgc, qtArgs);
 #endif
     app.setApplicationName("Swatch");
-    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
+    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/swatch-settings" + iconExtension()));
     if (arguments.size() == 2 && arguments[1] == "--about") {
         showAbout();
         return 0;
