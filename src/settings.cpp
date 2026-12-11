@@ -190,11 +190,10 @@ void showAbout()
     auto *header = new QHBoxLayout;
     const QDir runtime(QCoreApplication::applicationDirPath());
     const QPixmap artwork(runtime.filePath("icons/about.png"));
+    const QIcon icon(runtime.filePath("icons/icon" + QString::fromLatin1(iconExtension())));
+    dialog.setWindowIcon(icon);
     auto *appIcon = new QLabel;
-    auto icon = dialog.windowIcon().pixmap(32, 32);
-    if (icon.isNull())
-        icon = artwork.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    appIcon->setPixmap(icon);
+    appIcon->setPixmap(icon.pixmap(32, 32));
     header->addWidget(appIcon);
 #ifdef Q_OS_WIN
     const QString platform = "Windows";
@@ -217,9 +216,15 @@ void showAbout()
     picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
     overviewLayout->addWidget(aboutText(
-        "<p style='line-height:145%'>Программа <b>Swatch</b> следит за изменениями файлов проекта, "
-        "автоматически компилирует SCSS в CSS при их изменении, и обновляет открытую страницу "
-        "проекта в браузере.</p>"
+        "<p style='line-height:145%'><b>Swatch</b> следит за файлами локального сайта "
+        "и автоматически собирает CSS при изменении SCSS. При необходимости Swatch "
+        "обрабатывает CSS с помощью Lightning CSS или Autoprefixer.</p>"
+        "<p>Live Reload применяет новые стили без перезагрузки страницы. "
+        "При изменении PHP, шаблонов, HTML или JavaScript Swatch перезагружает страницу "
+        "в браузере. Если одновременно изменился SCSS, Swatch сперва дожидается сборки.</p>"
+        "<p>Из трея можно открыть сайт, настройки и журнал проекта. "
+        "В журнале видны результаты сборки и ошибки Sass, а при подключении журнала PHP "
+        "появляются и сообщения сервера.</p>"
         "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
         "<p>Автор: Максим Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>, 2026</p>"
         "<p>Код Swatch распространяется по <a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии MIT</a></p>"
