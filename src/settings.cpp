@@ -216,13 +216,13 @@ void showAbout()
     picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
     overviewLayout->addWidget(aboutText(
-        "<p style='line-height:145%'><b>Swatch</b> следит за файлами локального сайта "
+        "<p style='line-height:110%'><b>Swatch</b> следит за файлами локального сайта "
         "и автоматически собирает CSS при изменении SCSS. При необходимости Swatch "
         "обрабатывает CSS с помощью Lightning CSS или Autoprefixer.</p>"
-        "<p>Live Reload применяет новые стили без перезагрузки страницы. "
+        "<p style='line-height:110%'>Live Reload применяет новые стили без перезагрузки страницы. "
         "При изменении PHP, шаблонов, HTML или JavaScript Swatch перезагружает страницу "
         "в браузере. Если одновременно изменился SCSS, Swatch сперва дожидается сборки.</p>"
-        "<p>Из трея можно открыть сайт, настройки и журнал проекта. "
+        "<p style='line-height:110%'>Из трея можно открыть сайт, настройки и журнал проекта. "
         "В журнале видны результаты сборки и ошибки Sass, а при подключении журнала PHP "
         "появляются и сообщения сервера.</p>"
         "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
@@ -231,15 +231,23 @@ void showAbout()
         "<p>Авторское право &copy; 2026, Максим Живлюк</p>"), 1);
     tabs->addTab(overview, "О программе");
 
-    auto *software = aboutText(QStringLiteral(
-        "<ul style='margin:0'>"
-        "<li style='line-height:145%'><b>Dart Sass</b> — компиляция SCSS в CSS.</li>"
-        "<li style='line-height:145%'><b>Lightning CSS</b> — постобработка CSS.</li>"
-        "<li style='line-height:145%'><b>Autoprefixer, PostCSS, Browserslist и Node.js</b> — добавление браузерных префиксов.</li>"
-        "<li style='line-height:145%'><b>Qt %1</b> — окна настроек, справки и журнала.</li>"
-        "<li style='line-height:145%'><b>GLib, libevent, libcurl и json-c</b> — обработка событий, HTTP и конфигурации.</li>"
-        "<li style='line-height:145%'><b>KDE Breeze</b> — часть значков интерфейса.</li>"
-        "</ul>").arg(QLibraryInfo::version().toString()));
+    const struct { QString name; QString description; } components[] = {
+        {"Dart Sass", "компиляция SCSS в CSS."},
+        {"Lightning CSS", "постобработка CSS."},
+        {"Autoprefixer, PostCSS, Browserslist и Node.js", "добавление браузерных префиксов."},
+        {"Qt " + QLibraryInfo::version().toString(), "окна настроек, справки и журнала."},
+        {"GLib, libevent, libcurl и json-c", "обработка событий, HTTP и конфигурации."},
+        {"KDE Breeze", "часть значков интерфейса."}
+    };
+    QString softwareHtml = QStringLiteral("<table width='100%' cellspacing='8' cellpadding='0'>");
+    for (const auto &component : components) {
+        softwareHtml += QStringLiteral(
+            "<tr><td width='36%' valign='top'><p style='margin:0; line-height:130%'><b>%1</b></p></td>"
+            "<td valign='top'><p style='margin:0; line-height:130%'>%2</p></td></tr>")
+            .arg(component.name.toHtmlEscaped(), component.description.toHtmlEscaped());
+    }
+    softwareHtml += QStringLiteral("</table>");
+    auto *software = aboutText(softwareHtml);
     auto softwareFont = software->font();
     if (softwareFont.pointSizeF() > 0)
         softwareFont.setPointSizeF(softwareFont.pointSizeF() * 1.1);
