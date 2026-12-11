@@ -13,6 +13,7 @@ swatch_files=(
     icons/16/{play,stop,globe,log,refresh,configure,exit,help-about}.svg
     icons/16/help-about.png icons/16/data-help.{svg,png}
     icons/settings/{light,dark}/{save,view-refresh,folder-new,dialog-cancel,window-close,go-next,list-add,paint-none,folder-open,document-open,code-context,format-indent-more,globe,configure,view-filter,link,link-ext}.{svg,png}
+    icons/settings/{light,dark}/{edit-copy,go-bottom,edit-select-all,edit-select-none,edit-delete,edit-clear-history}.{svg,png}
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt
