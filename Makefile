@@ -43,7 +43,7 @@ SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/
 HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs build/icons/about.png build/icons/data-help.png build/icons/16/data-help.png build/icons/help-about.png build/icons/16/help-about.png $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
+ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs build/icons/about.png build/icons/swatch-log.png build/icons/swatch-settings.png build/icons/data-help.png build/icons/16/data-help.png build/icons/help-about.png build/icons/16/help-about.png $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 
 .PHONY: all swatch deb tarball clean remove-legacy-icons autoprefixer-runtime linux-autoprefixer-runtime
@@ -80,14 +80,14 @@ ifdef CORE_PC
 endif
 	$(CC) $(CPPFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(CFLAGS) $(JSON_C_CFLAGS) $(LIVE_CFLAGS) $(TRAY_CFLAGS) -pthread $(LDFLAGS) -o $@ $(SOURCES) $(JSON_C_LIBS) $(LIVE_LIBS) $(TRAY_LIBS) -Lbuild/lib -llightningcss_c_bindings -Wl,-rpath,'$$ORIGIN/lib' $(LDLIBS)
 
-build/swatch-log: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h Makefile
+build/swatch-log: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h Makefile | build/icons/swatch-log.svg build/icons/swatch-log.png
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
 
-build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h Makefile doc/README.md
+build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h Makefile doc/README.md | build/icons/swatch-settings.svg build/icons/swatch-settings.png
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif

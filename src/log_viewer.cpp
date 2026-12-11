@@ -7,7 +7,7 @@
 #include <QMessageBox>
 #include <QSettings>
 #include <QSet>
-#include <QStyle>
+#include <QEvent>
 #include <QDir>
 #include <QFileInfo>
 #include <QLocale>
@@ -16,6 +16,7 @@
 #include <QTimer>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -205,12 +206,8 @@ public:
         selectAll->setObjectName("logSelectAll");
         removeSelected = new QPushButton(QStringLiteral("Удалить отмеченные"), this);
         removeSelected->setObjectName("logRemoveSelected");
-        const auto paletteDir = palette().color(QPalette::Window).lightness() < 128 ? "dark" : "light";
-        const auto removeIcon = QCoreApplication::applicationDirPath() + "/icons/settings/" + paletteDir + "/paint-none.png";
-        removeSelected->setIcon(QIcon::fromTheme("edit-delete", QIcon(removeIcon)));
-        auto *clear = new QPushButton(QStringLiteral("Очистить журнал"), this);
+        clear = new QPushButton(QStringLiteral("Очистить журнал"), this);
         clear->setObjectName("logClear");
-        clear->setIcon(QIcon::fromTheme("edit-clear-history", style()->standardIcon(QStyle::SP_TrashIcon)));
         auto *actions = new QHBoxLayout;
         actions->addWidget(selectAll);
         actions->addWidget(removeSelected);
@@ -226,7 +223,8 @@ public:
         detailLayout->setContentsMargins(0, 0, 0, 0);
         auto *detailHeader = new QHBoxLayout;
         detailHeader->addWidget(new QLabel(QStringLiteral("Подробности записи")), 1);
-        auto *hideDetails = new QPushButton(QStringLiteral("Скрыть"));
+        hideDetails = new QPushButton(QStringLiteral("Скрыть"));
+        hideDetails->setObjectName(QStringLiteral("logHideDetails"));
         detailHeader->addWidget(hideDetails);
         detailLayout->addLayout(detailHeader);
         details = new QPlainTextEdit;
@@ -282,6 +280,7 @@ public:
         copyShortcut->setContext(Qt::WidgetWithChildrenShortcut);
         connect(copyShortcut, &QShortcut::activated, this, [this] { copyRows(); });
 
+        updateIcons();
         updateStatus();
         if (!journal)
             return;
@@ -327,7 +326,34 @@ public:
         }
     }
 
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange && hideDetails)
+            updateIcons();
+    }
+
 private:
+    QIcon actionIcon(const QString &name) const
+    {
+        static const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
+        const bool dark = qGray(palette().color(QPalette::Window).rgb()) <
+                          qGray(palette().color(QPalette::WindowText).rgb());
+        return QIcon(QCoreApplication::applicationDirPath() + "/icons/settings/" +
+                     (dark ? "dark/" : "light/") + name + (svgSupported ? ".svg" : ".png"));
+    }
+
+    void updateIcons()
+    {
+        copy->setIcon(actionIcon("edit-copy"));
+        latest->setIcon(actionIcon("go-bottom"));
+        selectAll->setIcon(actionIcon(checkedRows() ? "edit-select-none" : "edit-select-all"));
+        removeSelected->setIcon(actionIcon("edit-delete"));
+        clear->setIcon(actionIcon("edit-clear-history"));
+        hideDetails->setIcon(actionIcon("window-close"));
+    }
+
     template<typename Update>
     void changeRows(Update operation)
     {
@@ -762,7 +788,11 @@ private:
         if (checked)
             label += QStringLiteral("  ·  Отмечено: %1").arg(checked);
         status->setText(label);
-        selectAll->setText(checked ? QStringLiteral("Отменить выбор") : QStringLiteral("Выбрать все"));
+        const auto selectionAction = checked ? QStringLiteral("Отменить выбор") : QStringLiteral("Выбрать все");
+        if (selectAll->text() != selectionAction) {
+            selectAll->setText(selectionAction);
+            selectAll->setIcon(actionIcon(checked ? "edit-select-none" : "edit-select-all"));
+        }
         selectAll->setToolTip(checked ? QStringLiteral("Снять все отметки, включая скрытые фильтром") :
                                        QStringLiteral("Отметить все записи, видимые с текущим фильтром"));
         selectAll->setEnabled(checked || count);
@@ -793,7 +823,8 @@ private:
     QPlainTextEdit *details;
     QLineEdit *search;
     QCheckBox *onlyErrors;
-    QPushButton *copy, *latest, *selectAll, *removeSelected;
+    QPushButton *copy, *latest, *selectAll, *removeSelected, *clear;
+    QPushButton *hideDetails = nullptr;
     QLabel *status;
 };
 }
@@ -801,7 +832,9 @@ private:
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
-    app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + QStringLiteral("/icons/icon.svg")));
+    const auto iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/icons/swatch-log");
+    const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
+    app.setWindowIcon(QIcon(iconPath + (svgSupported ? ".svg" : ".png")));
     QCoreApplication::setApplicationName(QStringLiteral("Swatch"));
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Журнал проекта Swatch"));
