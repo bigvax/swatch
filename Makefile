@@ -39,7 +39,7 @@ define check-pc
 	}
 endef
 
-SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c src/breeze_desktop.c
+SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c
 HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
@@ -78,11 +78,11 @@ build/autoprefixer/node_modules/.package-lock.json: build/autoprefixer/package.j
 remove-legacy-icons:
 	$(RM) $(LEGACY_ICONS)
 
-build/swatch: $(SOURCES) $(HEADERS) $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) build/swatch-log build/swatch-settings
+build/swatch: $(SOURCES) $(HEADERS) build/breeze_desktop.o $(LIGHTNING_LIB) Makefile doc/README.md | $(DART_SASS) $(ASSETS) build/swatch-log build/swatch-settings
 ifdef CORE_PC
 	$(call check-pc,$(CORE_PC))
 endif
-	$(CC) $(CPPFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(CFLAGS) $(JSON_C_CFLAGS) $(LIVE_CFLAGS) $(TRAY_CFLAGS) -pthread $(LDFLAGS) -o $@ $(SOURCES) $(JSON_C_LIBS) $(LIVE_LIBS) $(TRAY_LIBS) -Lbuild/lib -llightningcss_c_bindings -Wl,-rpath,'$$ORIGIN/lib' $(LDLIBS)
+	$(CC) $(CPPFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(CFLAGS) $(JSON_C_CFLAGS) $(LIVE_CFLAGS) $(TRAY_CFLAGS) -pthread $(LDFLAGS) -o $@ $(SOURCES) build/breeze_desktop.o $(JSON_C_LIBS) $(LIVE_LIBS) $(TRAY_LIBS) -Lbuild/lib -llightningcss_c_bindings -Wl,-rpath,'$$ORIGIN/lib' $(LDLIBS)
 
 build/swatch-log: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h $(ICON_HEADERS) Makefile | $(ICONS)
 ifdef VIEWER_PC
@@ -91,12 +91,19 @@ endif
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
 
-build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h $(ICON_HEADERS) Makefile doc/README.md | $(ICONS)
+build/breeze_desktop.o: src/breeze_desktop.c src/breeze_desktop.h src/breeze_svg.h Makefile
+ifneq ($(filter gio-2.0,$(CORE_PC)),)
+	$(call check-pc,$(filter gio-2.0,$(CORE_PC)))
+endif
+	mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(TRAY_CFLAGS) -c $< -o $@
+
+build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h $(ICON_HEADERS) src/breeze_desktop.h build/breeze_desktop.o Makefile doc/README.md | $(ICONS)
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif
 	mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< build/breeze_desktop.o $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) $(LDLIBS)
 
 $(DART_SASS) $(LIGHTNING_LIB): build/%: src/vendor/%
 	mkdir -p $(@D)

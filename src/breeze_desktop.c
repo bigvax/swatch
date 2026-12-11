@@ -18,42 +18,73 @@ GSettings *breeze_gtk_settings(void)
     return schema ? g_settings_new_full(schema, NULL, NULL) : NULL;
 }
 
-static gboolean gtk_theme_is_dark(GDBusConnection *bus)
+static gboolean dark_theme_name(const char *theme)
+{
+    g_autofree char *lower = g_ascii_strdown(theme, -1);
+    return strstr(lower, "dark") != NULL;
+}
+
+gboolean breeze_is_xfce(void)
+{
+    return desktop_is("XFCE");
+}
+
+int breeze_xfce_theme_dark(GDBusConnection *bus)
+{
+    if (!bus || !breeze_is_xfce())
+        return -1;
+
+    const char *override = g_getenv("GTK_THEME");
+    if (override && *override)
+        return dark_theme_name(override);
+
+    g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, BREEZE_XFCONF, BREEZE_XFCONF_PATH,
+        BREEZE_XFCONF, "GetProperty", g_variant_new("(ss)", "xsettings", "/Net/ThemeName"),
+        G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 250, NULL, NULL);
+    g_autoptr(GVariant) value = NULL;
+    if (reply)
+        g_variant_get(reply, "(v)", &value);
+    return value && g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ?
+        dark_theme_name(g_variant_get_string(value, NULL)) : -1;
+}
+
+guint breeze_watch_xfce_theme(GDBusConnection *bus, GDBusSignalCallback callback, gpointer data)
+{
+    return bus && breeze_is_xfce() ? g_dbus_connection_signal_subscribe(bus,
+        BREEZE_XFCONF, BREEZE_XFCONF, NULL, BREEZE_XFCONF_PATH, "xsettings",
+        G_DBUS_SIGNAL_FLAGS_NONE, callback, data, NULL) : 0;
+}
+
+gboolean breeze_xfce_theme_changed(GVariant *parameters)
+{
+    if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ssv)")) &&
+        !g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ss)")))
+        return FALSE;
+    const char *path;
+    g_variant_get_child(parameters, 1, "&s", &path);
+    return g_str_equal(path, "/Net/ThemeName");
+}
+
+static gboolean gtk_theme_is_dark(void)
 {
     const char *override = g_getenv("GTK_THEME");
-    if (override && *override) {
-        g_autofree char *lower = g_ascii_strdown(override, -1);
-        return strstr(lower, "dark") != NULL;
-    }
+    if (override && *override)
+        return dark_theme_name(override);
 
     g_autofree char *theme = NULL;
-    if (bus && desktop_is("XFCE")) {
-        g_autoptr(GVariant) reply = g_dbus_connection_call_sync(bus, BREEZE_XFCONF, BREEZE_XFCONF_PATH,
-            BREEZE_XFCONF, "GetProperty", g_variant_new("(ss)", "xsettings", "/Net/ThemeName"),
-            G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 250, NULL, NULL);
-        g_autoptr(GVariant) value = NULL;
-        if (reply)
-            g_variant_get(reply, "(v)", &value);
-        if (value && g_variant_is_of_type(value, G_VARIANT_TYPE_STRING))
-            theme = g_variant_dup_string(value, NULL);
-    }
-
-    if (!theme) {
-        g_autoptr(GSettings) settings = breeze_gtk_settings();
-        if (settings) {
-            g_autoptr(GSettingsSchema) schema = NULL;
-            g_object_get(settings, "settings-schema", &schema, NULL);
-            if (g_settings_schema_has_key(schema, "color-scheme")) {
-                g_autofree char *preference = g_settings_get_string(settings, "color-scheme");
-                if (g_str_equal(preference, "prefer-dark") || g_str_equal(preference, "prefer-light"))
-                    return g_str_equal(preference, "prefer-dark");
-            }
-            if (g_settings_schema_has_key(schema, "gtk-theme"))
-                theme = g_settings_get_string(settings, "gtk-theme");
+    g_autoptr(GSettings) settings = breeze_gtk_settings();
+    if (settings) {
+        g_autoptr(GSettingsSchema) schema = NULL;
+        g_object_get(settings, "settings-schema", &schema, NULL);
+        if (g_settings_schema_has_key(schema, "color-scheme")) {
+            g_autofree char *preference = g_settings_get_string(settings, "color-scheme");
+            if (g_str_equal(preference, "prefer-dark") || g_str_equal(preference, "prefer-light"))
+                return g_str_equal(preference, "prefer-dark");
         }
+        if (g_settings_schema_has_key(schema, "gtk-theme"))
+            theme = g_settings_get_string(settings, "gtk-theme");
     }
-    g_autofree char *lower = theme ? g_ascii_strdown(theme, -1) : NULL;
-    return lower && strstr(lower, "dark");
+    return theme && dark_theme_name(theme);
 }
 
 static void read_kde_colors(struct breeze_palette *palette)
@@ -97,7 +128,10 @@ struct breeze_palette breeze_desktop_palette(GDBusConnection *bus)
     guint scheme = 0;
     if (preferences)
         g_variant_lookup(preferences, "color-scheme", "u", &scheme);
-    struct breeze_palette palette = breeze_default_palette(scheme == 1 || (scheme != 2 && gtk_theme_is_dark(bus)));
+    // The portal can report a different scheme while Xfce is applying a GTK theme.
+    const int xfce_dark = breeze_xfce_theme_dark(bus);
+    struct breeze_palette palette = breeze_default_palette(xfce_dark >= 0 ? xfce_dark :
+        scheme == 1 || (scheme != 2 && gtk_theme_is_dark()));
     if (desktop_is("KDE"))
         read_kde_colors(&palette);
     double red, green, blue;

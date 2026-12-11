@@ -54,6 +54,7 @@ static const char interfaces[] = "<node><interface name='" ITEM_IFACE "'>"
     METHOD("AboutToShow", IN("i") OUT("b"))
     METHOD("AboutToShowGroup", IN("ai") OUT("ai") OUT("ai"))
     SIGNAL("LayoutUpdated", "<arg type='u'/><arg type='i'/>")
+    SIGNAL("ItemsPropertiesUpdated", "<arg type='a(ia{sv})'/><arg type='a(ias)'/>")
     "</interface></node>";
 
 enum { ROOT, TOGGLE, RESTART, BROWSER, SETTINGS, HISTORY, HELP, SEPARATOR, QUIT, MENU_COUNT, PLAY_MENU_ICON = MENU_COUNT, MENU_ICON_COUNT };
@@ -459,6 +460,28 @@ static GVariant *entry_properties(const struct tray *tray, int id, GVariant *req
     return g_variant_builder_end(&properties);
 }
 
+static void menu_icon_properties_updated(struct tray *tray)
+{
+    GVariantBuilder updated, removed;
+    g_variant_builder_init(&updated, G_VARIANT_TYPE("a(ia{sv})"));
+    g_variant_builder_init(&removed, G_VARIANT_TYPE("a(ias)"));
+    const char *names[] = {"icon-name", "icon-data"};
+    g_autoptr(GVariant) requested = g_variant_ref_sink(g_variant_new_strv(names, G_N_ELEMENTS(names)));
+    for (int id = TOGGLE; id < MENU_COUNT; ++id) {
+        if (id == SEPARATOR)
+            continue;
+        GVariant *properties = entry_properties(tray, id, requested);
+        g_autoptr(GVariant) png = g_variant_lookup_value(properties, "icon-data", G_VARIANT_TYPE("ay"));
+        if (!png) {
+            const char *missing[] = {"icon-data", NULL};
+            g_variant_builder_add(&removed, "(i^as)", id, missing);
+        }
+        g_variant_builder_add(&updated, "(i@a{sv})", id, properties);
+    }
+    g_dbus_connection_emit_signal(tray->bus, NULL, MENU_PATH, MENU_IFACE, "ItemsPropertiesUpdated",
+        g_variant_new("(a(ia{sv})a(ias))", &updated, &removed), NULL);
+}
+
 static GVariant *layout(const struct tray *tray, int id, int depth, GVariant *names)
 {
     GVariantBuilder children;
@@ -698,9 +721,9 @@ static void desktop_settings_changed(GDBusConnection *connection, const char *se
     (void)connection;
     (void)sender;
     (void)path;
-    (void)interface;
     (void)signal;
-    (void)parameters;
+    if (g_str_equal(interface, BREEZE_XFCONF) && !breeze_xfce_theme_changed(parameters))
+        return;
     reload_menu_icons(data);
 }
 
@@ -745,9 +768,7 @@ static void *serve_tray(void *data)
         guint appearance = g_dbus_connection_signal_subscribe(tray->bus, BREEZE_PORTAL, BREEZE_PORTAL_SETTINGS,
             "SettingChanged", BREEZE_PORTAL_PATH, BREEZE_APPEARANCE, G_DBUS_SIGNAL_FLAGS_NONE,
             desktop_settings_changed, tray, NULL);
-        guint xfconf = desktop_matches("XFCE", NULL) ? g_dbus_connection_signal_subscribe(tray->bus,
-            BREEZE_XFCONF, BREEZE_XFCONF, "PropertyChanged", BREEZE_XFCONF_PATH, "xsettings", G_DBUS_SIGNAL_FLAGS_NONE,
-            desktop_settings_changed, tray, NULL) : 0;
+        guint xfconf = breeze_watch_xfce_theme(tray->bus, desktop_settings_changed, tray);
         g_autoptr(GSettings) gtk = breeze_gtk_settings();
         if (gtk) {
             g_signal_connect(gtk, "changed", G_CALLBACK(gtk_settings_changed), tray);
@@ -967,6 +988,7 @@ static void reload_menu_icons(struct tray *tray)
     tray->info_icon = breeze_notification_uri(info, &palette);
     tray->error_icon = breeze_notification_uri(error, &palette);
     if (!initial) {
+        menu_icon_properties_updated(tray);
         menu_layout_updated(tray);
         update_status(tray);
     }

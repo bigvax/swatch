@@ -1,3 +1,8 @@
+#ifdef __linux__
+#include "breeze_desktop.h"
+#include <QStyleHints>
+#endif
+
 #include <QApplication>
 #include <QBuffer>
 #include <QCheckBox>
@@ -53,6 +58,73 @@
 namespace {
 
 using namespace swatch;
+
+#ifdef Q_OS_LINUX
+class XfceTheme : public QObject
+{
+public:
+    XfceTheme()
+    {
+        if (!breeze_is_xfce())
+            return;
+        bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+        if (!bus)
+            return;
+        subscription = breeze_watch_xfce_theme(bus, themeChanged, this);
+        connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
+                [this] { updatePalette(); }, Qt::QueuedConnection);
+        updatePalette();
+    }
+
+    ~XfceTheme() override
+    {
+        if (subscription)
+            g_dbus_connection_signal_unsubscribe(bus, subscription);
+        g_clear_object(&bus);
+    }
+
+private:
+    static void themeChanged(GDBusConnection *, const char *, const char *, const char *, const char *,
+                             GVariant *parameters, gpointer data)
+    {
+        if (breeze_xfce_theme_changed(parameters))
+            static_cast<XfceTheme *>(data)->updatePalette();
+    }
+
+    void updatePalette()
+    {
+        const int dark = breeze_xfce_theme_dark(bus);
+        if (usingFallback) {
+            QApplication::setPalette(QPalette());
+            usingFallback = false;
+        }
+        const bool nativeDark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+        if (dark < 0 || nativeDark == bool(dark))
+            return;
+
+        // Some Qt platform themes do not follow Xfconf. Keep icons and widgets on the same palette.
+        const auto colors = breeze_default_palette(dark);
+        const QColor surface(colors.colors[BREEZE_BACKGROUND]);
+        const QColor text(colors.colors[BREEZE_TEXT]);
+        const QColor accent(dark ? colors.colors[BREEZE_ACCENT] : "#005fa3");
+        QPalette palette(surface, surface);
+        palette.setColor(QPalette::Base, dark ? surface.darker(120) : QColor(Qt::white));
+        palette.setColor(QPalette::AlternateBase, surface);
+        palette.setColor(QPalette::ToolTipBase, surface);
+        palette.setColor(QPalette::ToolTipText, text);
+        palette.setColor(QPalette::Highlight, accent);
+        palette.setColor(QPalette::HighlightedText, dark ? surface : QColor(Qt::white));
+        palette.setColor(QPalette::Accent, accent);
+        palette.setColor(QPalette::Link, accent);
+        QApplication::setPalette(palette);
+        usingFallback = true;
+    }
+
+    GDBusConnection *bus = nullptr;
+    guint subscription = 0;
+    bool usingFallback = false;
+};
+#endif
 
 const char *iconExtension()
 {
@@ -1172,6 +1244,9 @@ int main(int argc, char **argv)
     QApplication app(qtArgc, qtArgs);
 #endif
     app.setApplicationName("Swatch");
+#ifdef Q_OS_LINUX
+    const XfceTheme theme;
+#endif
     app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/swatch-settings" + iconExtension()));
     if (arguments.size() == 2 && arguments[1] == "--about") {
         showAbout();
