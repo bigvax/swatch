@@ -25,14 +25,14 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.15
+## Скачать Swatch 0.3.16
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-site_0.3.15-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-linux-x86_64.tar.gz) |
-| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.16/swatch-site_0.3.16-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.16/swatch-0.3.16-linux-x86_64.tar.gz) |
+| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.16/swatch-0.3.16-win-x64.zip) |
 
-[Страница релиза v0.3.15](https://github.com/bigvax/swatch/releases/tag/v0.3.15)
+[Страница релиза v0.3.16](https://github.com/bigvax/swatch/releases/tag/v0.3.16)
 
 В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe`. Dart Sass, Lightning CSS
 и Node.js с Autoprefixer входят в Windows-сборку.

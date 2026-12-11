@@ -1,14 +1,14 @@
-# Swatch 0.3.15
+# Swatch 0.3.16
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.15](https://github.com/bigvax/swatch/releases/tag/v0.3.15) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.16](https://github.com/bigvax/swatch/releases/tag/v0.3.16) · [История изменений](CHANGELOG.md)
 
 ## Windows x64
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.16/swatch-0.3.16-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -111,7 +111,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.15-1_amd64.deb
+sudo apt install ./swatch-site_0.3.16-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
