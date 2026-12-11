@@ -10,6 +10,8 @@ Swatch помогает разрабатывать сайты локально �
   запустить разовую сборку из терминала.
 - **Live Reload.** Браузер обновляет страницу при правках HTML, PHP, шаблонов,
   JavaScript и CSS. При изменении SCSS Swatch дожидается успешной сборки.
+  После сборки SCSS стили обновляются без перезагрузки страницы. Если одновременно
+  менялись PHP, шаблоны, HTML или JavaScript, страница перезагружается один раз.
   Для Live Reload достаточно открыть сайт через локальный прокси Swatch.
 - **Работа в фоне.** Из системного трея можно приостановить, возобновить
   или перезапустить наблюдение, открыть настройки и журнал проекта.
@@ -23,18 +25,17 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.14
+## Скачать Swatch 0.3.15
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-site_0.3.14-3_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-linux-x86_64-r3.tar.gz) |
-| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-r3.zip) · [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-setup-r3.exe) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-site_0.3.15-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-linux-x86_64.tar.gz) |
+| Windows x64 | [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-win-x64.zip) |
 
-[Страница релиза v0.3.14](https://github.com/bigvax/swatch/releases/tag/v0.3.14)
+[Страница релиза v0.3.15](https://github.com/bigvax/swatch/releases/tag/v0.3.15)
 
-В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe` либо установи
-Swatch через Inno Setup и открой его из меню «Пуск». Dart Sass, Lightning CSS
-и Node.js с Autoprefixer входят в обе Windows-сборки.
+В Windows распакуй ZIP целиком и запусти `Swatch-Tray.exe`. Dart Sass, Lightning CSS
+и Node.js с Autoprefixer входят в Windows-сборку.
 
 Swatch проверен на **MS Windows 11 26H2**.
 

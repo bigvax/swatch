@@ -1,20 +1,16 @@
-# Swatch 0.3.14
+# Swatch 0.3.15
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.14](https://github.com/bigvax/swatch/releases/tag/v0.3.14) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.15](https://github.com/bigvax/swatch/releases/tag/v0.3.15) · [История изменений](CHANGELOG.md)
 
 ## Windows x64
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-r3.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.15/swatch-0.3.15-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
-- [Установщик Inno Setup](https://github.com/bigvax/swatch/releases/download/v0.3.14/swatch-0.3.14-win-x64-setup-r3.exe).
-  Устанавливает Swatch для текущего пользователя без прав администратора.
-  Папка по умолчанию — `%LOCALAPPDATA%\Programs\Swatch`. После установки
-  открой Swatch из меню «Пуск».
 
 В окне Swatch выбери «Создать проект…» или открой существующий проект.
 Если в выбранном каталоге уже есть `swatch.json`, мастер предложит использовать
@@ -39,8 +35,7 @@ Swatch проверен на **MS Windows 11 26H2**.
 .\swatch.exe --once --config "C:\Мои проекты\Сайт\swatch.json"
 ```
 
-Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer входят в ZIP
-и установщик.
+Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer входят в ZIP.
 
 ## Linux x86-64
 
@@ -116,7 +111,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.14-3_amd64.deb
+sudo apt install ./swatch-site_0.3.15-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
