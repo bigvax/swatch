@@ -7,14 +7,8 @@ swatch_files=(
     lib/liblightningcss_c_bindings.so
     autoprefixer/runner.cjs
     icons/icon.{svg,png} icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.png
-    icons/data-information.svg icons/data-error.svg icons/data-success.svg
-    icons/play.svg icons/stop.svg icons/globe.svg icons/log.svg
-    icons/refresh.svg icons/configure.svg icons/exit.svg
-    icons/help-about.{svg,png} icons/data-help.{svg,png}
-    icons/16/{play,stop,globe,log,refresh,configure,exit,help-about}.svg
-    icons/16/help-about.png icons/16/data-help.{svg,png}
-    icons/settings/{light,dark}/{save,view-refresh,folder-new,dialog-cancel,window-close,go-next,list-add,paint-none,folder-open,document-open,code-context,format-indent-more,globe,configure,view-filter,link,link-ext}.{svg,png}
-    icons/settings/{light,dark}/{edit-copy,go-bottom,edit-select-all,edit-select-none,edit-delete,edit-clear-history,document-properties}.{svg,png}
+    icons/breeze/{16,22}/{application-exit,code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,external-link-symbolic,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,help-about,link,list-add,media-playback-playing,media-playback-stopped,paint-none,view-filter,view-list-text,view-refresh,window-close}.svg
+    icons/breeze/22/{data-error,data-information,data-success}.svg
     install.sh install-common.sh
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt
@@ -22,15 +16,19 @@ swatch_files=(
 )
 swatch_legacy_files=(
     uninstall.sh
-    icons/settings/{light,dark}/{document-save,list-remove}.{svg,png}
+    icons/settings/{light,dark}/{code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,link,link-ext,list-add,list-remove,paint-none,save,view-filter,view-refresh,window-close}.{svg,png}
+    icons/16/{play,stop,globe,log,refresh,configure,exit,help-about,data-help}.svg
+    icons/16/{help-about,data-help}.png
+    icons/{play,stop,globe,log,refresh,configure,exit,data-information,data-error,data-success,help-about,data-help}.svg
+    icons/{help-about,data-help}.png
     icons/swatch.png icons/swatch-s.png icons/swatch.argb icons/swatch-s.argb
     icons/play.png icons/stop.png icons/globe.png icons/log.png icons/ok.png
     icons/refresh.png icons/configure.png icons/application-exit.png icons/application-exit.svg
     icons/data-information.png icons/data-error.png
     browser/{firefox,chrome}/{manifest.json,background.js,open.js}
 )
-swatch_legacy_dirs=(browser/firefox browser/chrome browser)
-swatch_dirs=(lib dart-sass/src dart-sass autoprefixer icons/16 icons/settings/light icons/settings/dark icons/settings icons "${swatch_legacy_dirs[@]}" doc)
+swatch_legacy_dirs=(icons/16 icons/settings/light icons/settings/dark icons/settings browser/firefox browser/chrome browser)
+swatch_dirs=(lib dart-sass/src dart-sass autoprefixer icons/breeze/16 icons/breeze/22 icons/breeze "${swatch_legacy_dirs[@]}" icons doc)
 
 swatch_read_modules() {
     local path manifest=$1/autoprefixer/modules.files

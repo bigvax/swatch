@@ -1,3 +1,4 @@
+#include "breeze_icons.h"
 #include "settings_json.h"
 #include "settings_protocol.h"
 #include "php_log_watch.h"
@@ -695,23 +696,23 @@ public:
             else
                 resume();
         });
-        menu.addAction(menuIcon("refresh"), "Перезапустить", this, [this] { reload(); });
-        browser = menu.addAction(menuIcon("globe"), "Открыть сайт", this, [this] {
+        menu.addAction(swatch::breezeIcon("view-refresh"), "Перезапустить", this, [this] { reload(); });
+        browser = menu.addAction(swatch::breezeIcon("globe"), "Открыть сайт", this, [this] {
             QDesktopServices::openUrl(QUrl(browserAddress()));
         });
         browser->setVisible(false);
-        menu.addAction(menuIcon("configure"), "Настройки", this, [this] { settings(); });
-        menu.addAction(menuIcon("log"), "Журнал проекта", this, [this] {
+        menu.addAction(swatch::breezeIcon("configure"), "Настройки", this, [this] { settings(); });
+        menu.addAction(swatch::breezeIcon("view-list-text"), "Журнал проекта", this, [this] {
             if (!QProcess::startDetached(applicationFile("swatch-log"),
                     {"--project", this->project.name, "--file", logPath(), "--config", this->project.config, "--managed-file"}))
                 reportError("Не удалось открыть журнал проекта.");
         });
-        menu.addAction(menuIcon("help-about"), "О программе", this, [this] {
+        menu.addAction(swatch::breezeIcon("help-about"), "О программе", this, [this] {
             if (!QProcess::startDetached(applicationFile("swatch-settings"), {"--about"}))
                 reportError("Не удалось открыть справку Swatch.");
         });
         menu.addSeparator();
-        menu.addAction(menuIcon("exit"), "Выход", qApp, &QApplication::quit);
+        menu.addAction(swatch::breezeIcon("application-exit"), "Выход", qApp, &QApplication::quit);
         tray.setContextMenu(&menu);
         connect(&tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::DoubleClick)
@@ -809,11 +810,6 @@ private:
             reportError("Live Reload: " + QString::fromUtf8(error), count == 0);
             g_free(error);
         }
-    }
-
-    static QIcon menuIcon(const QString &name)
-    {
-        return QIcon(QCoreApplication::applicationDirPath() + "/icons/16/" + name + ".svg");
     }
 
     QString browserAddress() const
@@ -1026,7 +1022,7 @@ private:
         tray.setIcon(QIcon(QCoreApplication::applicationDirPath() + (running ? "/icons/icon.svg" : "/icons/swatch-s.svg")));
         tray.setToolTip("Swatch — " + project.name + (running ? "\nНаблюдение запущено" : "\nНаблюдение приостановлено"));
         toggle->setText(running ? "Приостановить наблюдение" : "Возобновить наблюдение");
-        toggle->setIcon(menuIcon(running ? "stop" : "play"));
+        toggle->setIcon(swatch::breezeIcon(running ? "media-playback-stopped" : "media-playback-playing"));
         browser->setVisible(preview != nullptr);
         tray.setVisible(project.tray || notificationTimer.isActive());
     }

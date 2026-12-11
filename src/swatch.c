@@ -26,6 +26,7 @@
 #include "live.h"
 #include "php_log_watch.h"
 #include "tray.h"
+#include "breeze_desktop.h"
 
 #define STAGING_PREFIX ".swatch-"
 
@@ -386,7 +387,7 @@ static int start_service(char *unit, const char *config, const char *project, co
     const char *const inherited[] = {
         "PATH", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "DISPLAY", "WAYLAND_DISPLAY",
         "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-        "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "SWATCH_SASS"
+        "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "GTK_THEME", "SWATCH_SASS"
     };
     char *executable = realpath("/proc/self/exe", NULL);
     if (!executable) {
@@ -698,9 +699,10 @@ static void notify_project(json_object *config, const char *project, const char 
     g_autofree char *title = g_strdup_printf("Проект: %s", upper_name);
     g_autofree char *valid = g_utf8_make_valid(message, -1);
     g_autofree char *body = g_markup_escape_text(valid, -1);
-    g_autofree char *path = bundled_path(error ? "icons/data-error.svg" : "icons/data-success.svg");
-    g_autofree char *artwork = path && g_file_test(path, G_FILE_TEST_IS_REGULAR) ?
-        g_filename_to_uri(path, NULL, NULL) : NULL;
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    const struct breeze_palette palette = breeze_desktop_palette(bus);
+    g_autofree char *path = bundled_path(error ? "icons/breeze/22/data-error.svg" : "icons/breeze/22/data-success.svg");
+    g_autofree char *artwork = breeze_notification_uri(path, &palette);
     char *icon = artwork ?: (error ? "dialog-error" : "emblem-default");
     char *args[] = {"notify-send", "--app-name=Swatch", "--icon", icon, "--", title, body, NULL};
     run(args);

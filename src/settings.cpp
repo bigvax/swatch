@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCryptographicHash>
@@ -45,6 +46,7 @@
 #include <io.h>
 #endif
 
+#include "breeze_icons.h"
 #include "settings_protocol.h"
 #include "settings_json.h"
 
@@ -56,20 +58,6 @@ const char *iconExtension()
 {
     static const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
     return svgSupported ? ".svg" : ".png";
-}
-
-QString settingsIconPath(const QString &name)
-{
-    const QPalette palette = QApplication::palette();
-    const bool dark = qGray(palette.color(QPalette::Window).rgb()) < qGray(palette.color(QPalette::WindowText).rgb());
-    const QString base = QCoreApplication::applicationDirPath() + "/icons/settings/"
-        + (dark ? "dark/" : "light/") + name;
-    return base + iconExtension();
-}
-
-QIcon settingsIcon(const QString &name)
-{
-    return QIcon(settingsIconPath(name));
 }
 
 json_object *jsonString(const QString &value)
@@ -96,26 +84,51 @@ json_object *jsonList(const QPlainTextEdit *field)
     return array;
 }
 
-QLabel *browserLink()
+class BrowserLink : public QLabel
 {
-    auto *label = new QLabel;
-    label->setTextFormat(Qt::RichText);
-    label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    label->setMinimumWidth(1);
-    label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    label->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    label->setOpenExternalLinks(true);
-    return label;
-}
+public:
+    explicit BrowserLink(const QString &iconName) : icon(breezeIcon(iconName))
+    {
+        setTextFormat(Qt::RichText);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setMinimumWidth(1);
+        setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        setTextInteractionFlags(Qt::TextBrowserInteraction);
+        setOpenExternalLinks(true);
+    }
 
-void setBrowserLink(QLabel *label, const QUrl &url, const QString &iconName)
-{
-    const QUrl icon = QUrl::fromLocalFile(settingsIconPath(iconName));
-    label->setText(url.isEmpty() ? QStringLiteral("—")
-        : QStringLiteral("<a href=\"%1\">%2&nbsp;<img src=\"%3\" width=\"14\" height=\"14\"></a>")
-            .arg(url.toString(QUrl::FullyEncoded).toHtmlEscaped(), url.toDisplayString().toHtmlEscaped(),
-                 icon.toString(QUrl::FullyEncoded).toHtmlEscaped()));
-}
+    void setUrl(const QUrl &address)
+    {
+        url = address;
+        updateText();
+    }
+
+protected:
+    void changeEvent(QEvent *event) override
+    {
+        QLabel::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange)
+            updateText();
+    }
+
+private:
+    void updateText()
+    {
+        if (url.isEmpty()) {
+            setText("—");
+            return;
+        }
+        QBuffer png;
+        png.open(QIODevice::WriteOnly);
+        icon.pixmap(14, 14, isEnabled() ? QIcon::Normal : QIcon::Disabled).save(&png, "PNG");
+        setText(QStringLiteral("<a href=\"%1\">%2&nbsp;<img src=\"data:image/png;base64,%3\" width=\"14\" height=\"14\"></a>")
+                    .arg(url.toString(QUrl::FullyEncoded).toHtmlEscaped(), url.toDisplayString().toHtmlEscaped(),
+                         QString::fromLatin1(png.data().toBase64())));
+    }
+
+    QIcon icon;
+    QUrl url;
+};
 
 void showSettingsHelp(QWidget *parent, const QString &topic, const QString &description)
 {
@@ -184,7 +197,7 @@ void setLicenseText(QTextBrowser *browser, QString text)
 void showAbout()
 {
     QDialog dialog;
-    dialog.setWindowTitle("О программе Swatch");
+    dialog.setWindowTitle("О\u00a0программе Swatch");
     dialog.resize(750, 490);
     auto *layout = new QVBoxLayout(&dialog);
     auto *header = new QHBoxLayout;
@@ -200,7 +213,7 @@ void showAbout()
 #else
     const QString platform = "Linux";
 #endif
-    auto *title = new QLabel(QStringLiteral("<h2>Swatch для %1 v%2</h2>")
+    auto *title = new QLabel(QStringLiteral("<h2>Swatch для&nbsp;%1&nbsp;v%2</h2>")
                              .arg(platform, QStringLiteral(SWATCH_VERSION).toHtmlEscaped()));
     header->addWidget(title, 1);
     layout->addLayout(header);
@@ -216,28 +229,28 @@ void showAbout()
     picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
     overviewLayout->addWidget(aboutText(
-        "<p style='line-height:110%'><b>Swatch</b> следит за файлами локального сайта "
-        "и автоматически собирает CSS при изменении SCSS. При необходимости Swatch "
-        "обрабатывает CSS с помощью Lightning CSS или Autoprefixer.</p>"
-        "<p style='line-height:110%'>Live Reload применяет новые стили без перезагрузки страницы. "
-        "При изменении PHP, шаблонов, HTML или JavaScript Swatch перезагружает страницу "
-        "в браузере. Если одновременно изменился SCSS, Swatch сперва дожидается сборки.</p>"
-        "<p style='line-height:110%'>Из трея можно открыть сайт, настройки и журнал проекта. "
-        "В журнале видны результаты сборки и ошибки Sass, а при подключении журнала PHP "
-        "появляются и сообщения сервера.</p>"
-        "<p>Домашняя страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
-        "<p>Автор: Максим Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>, 2026</p>"
-        "<p>Код Swatch распространяется по <a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии MIT</a></p>"
-        "<p>Авторское право &copy; 2026, Максим Живлюк</p>"), 1);
-    tabs->addTab(overview, "О программе");
+        "<p style='line-height:110%'><b>Swatch</b> следит за&nbsp;файлами локального сайта "
+        "и&nbsp;автоматически собирает CSS при&nbsp;изменении SCSS. При&nbsp;необходимости Swatch "
+        "обрабатывает CSS с&nbsp;помощью Lightning&nbsp;CSS или&nbsp;Autoprefixer.</p>"
+        "<p style='line-height:110%'>Live&nbsp;Reload применяет новые стили без&nbsp;перезагрузки страницы. "
+        "При&nbsp;изменении PHP, шаблонов, HTML или&nbsp;JavaScript Swatch перезагружает страницу "
+        "в&nbsp;браузере. Если одновременно изменился SCSS, Swatch сперва дожидается сборки.</p>"
+        "<p style='line-height:110%'>Из&nbsp;трея можно открыть сайт, настройки и&nbsp;журнал проекта. "
+        "В&nbsp;журнале видны результаты сборки и&nbsp;ошибки Sass, а&nbsp;при&nbsp;подключении журнала PHP "
+        "появляются и&nbsp;сообщения сервера.</p>"
+        "<p>Домашняя&nbsp;страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
+        "<p>Автор: Максим&nbsp;Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>,&nbsp;2026</p>"
+        "<p>Код Swatch распространяется по&nbsp;<a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии&nbsp;MIT</a></p>"
+        "<p>Авторское право &copy;&nbsp;2026, Максим&nbsp;Живлюк</p>"), 1);
+    tabs->addTab(overview, "О\u00a0программе");
 
     const struct { QString name; QString description; } components[] = {
-        {"Dart Sass", "компиляция SCSS в CSS."},
-        {"Lightning CSS", "постобработка CSS."},
-        {"Autoprefixer, PostCSS, Browserslist и Node.js", "добавление браузерных префиксов."},
-        {"Qt " + QLibraryInfo::version().toString(), "окна настроек, справки и журнала."},
-        {"GLib, libevent, libcurl и json-c", "обработка событий, HTTP и конфигурации."},
-        {"KDE Breeze", "часть значков интерфейса."}
+        {"Dart\u00a0Sass", "компиляция SCSS в\u00a0CSS."},
+        {"Lightning\u00a0CSS", "постобработка CSS."},
+        {"Autoprefixer, PostCSS, Browserslist и\u00a0Node.js", "добавление браузерных префиксов."},
+        {"Qt\u00a0" + QLibraryInfo::version().toString(), "окна настроек, справки и\u00a0журнала."},
+        {"GLib, libevent, libcurl и\u00a0json-c", "обработка событий, HTTP и\u00a0конфигурации."},
+        {"KDE\u00a0Breeze", "часть значков интерфейса."}
     };
     QString softwareHtml = QStringLiteral("<table width='100%' cellspacing='8' cellpadding='0'>");
     for (const auto &component : components) {
@@ -255,7 +268,7 @@ void showAbout()
         softwareFont.setPixelSize(qRound(softwareFont.pixelSize() * 1.1));
     software->setFont(softwareFont);
     software->setContentsMargins(20, 12, 20, 12);
-    tabs->addTab(software, "Используемое ПО");
+    tabs->addTab(software, "Используемое\u00a0ПО");
 
     auto *licenses = new QWidget;
     auto *licenseLayout = new QVBoxLayout(licenses);
@@ -268,11 +281,11 @@ void showAbout()
     licenseLayout->addWidget(licenseText, 1);
     const QStringList docRoots = {"doc/", "../doc/", "../../share/doc/swatch-site/", "../licenses/", "", "../"};
     const struct { const char *label; const char *name; } notices[] = {
-        {"Swatch (MIT)", "LICENSE"},
-        {"Dart Sass", "dart-sass-LICENSE.txt"}, {"Lightning CSS", "lightningcss-NOTICES.txt"},
+        {"Swatch\u00a0(MIT)", "LICENSE"},
+        {"Dart\u00a0Sass", "dart-sass-LICENSE.txt"}, {"Lightning\u00a0CSS", "lightningcss-NOTICES.txt"},
         {"json-c", "json-c-LICENSE.txt"}, {"libevent", "libevent-LICENSE.txt"},
-        {"KDE Breeze", "breeze-icons-NOTICE.txt"},
-        {"GNU LGPL 3.0", "LGPL-3.0.txt"}, {"GNU GPL 3.0", "GPL-3.0.txt"}
+        {"KDE\u00a0Breeze", "breeze-icons-NOTICE.txt"},
+        {"GNU\u00a0LGPL\u00a03.0", "LGPL-3.0.txt"}, {"GNU\u00a0GPL\u00a03.0", "GPL-3.0.txt"}
     };
     const auto addLicense = [&](const QString &label, const QString &path) {
         if (QFileInfo(path).isReadable())
@@ -291,13 +304,13 @@ void showAbout()
     addLicense("Node.js", runtime.filePath("../licenses/Node.js-LICENSE.txt"));
     for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist")})
         addLicense(component, runtime.filePath("autoprefixer/node_modules/" + component + "/LICENSE"));
-    addLicense("Qt Base (LGPL 3.0)", runtime.filePath("../licenses/qt6-base/LGPL-3.0-only.txt"));
+    addLicense("Qt\u00a0Base (LGPL\u00a03.0)", runtime.filePath("../licenses/qt6-base/LGPL-3.0-only.txt"));
     const auto updateLicense = [licenseChoice, licenseText] {
         QFile file(licenseChoice->currentData().toString());
         if (file.open(QIODevice::ReadOnly))
             setLicenseText(licenseText, QString::fromUtf8(file.readAll()));
         else
-            licenseText->setPlainText("Тексты лицензий доступны в документации к Swatch.");
+            licenseText->setPlainText("Тексты лицензий доступны в\u00a0документации к\u00a0Swatch.");
     };
     QObject::connect(licenseChoice, &QComboBox::currentIndexChanged, licenses, updateLicense);
     updateLicense();
@@ -470,7 +483,7 @@ public:
         layout->addWidget(tabs, 1);
 
         auto *mainPage = new SettingsPage(true);
-        tabs->addTab(mainPage, settingsIcon("code-context"), "Основные настройки");
+        tabs->addTab(mainPage, breezeIcon("code-context"), "Основные настройки");
         auto *general = mainPage->addSection("Общие настройки", 0);
         auto *build = mainPage->addSection("Настройка SCSS", 1);
         name = new QLineEdit(stringValue(member(config, "name")));
@@ -498,13 +511,13 @@ public:
         }
         build->addRow("Файлы сборки", targets);
         auto *rowButtons = new QHBoxLayout;
-        auto *add = new QPushButton(settingsIcon("list-add"), "Добавить пару");
-        auto *remove = new QPushButton(settingsIcon("paint-none"), "Удалить пару");
+        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить пару");
+        auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить пару");
         remove->setEnabled(false);
         rowButtons->addWidget(add);
         rowButtons->addWidget(remove);
-        auto *chooseInput = new QPushButton(settingsIcon("document-open"), "Обзор SCSS…");
-        auto *chooseOutput = new QPushButton(settingsIcon("document-open"), "Обзор CSS…");
+        auto *chooseInput = new QPushButton(breezeIcon("document-open"), "Обзор SCSS…");
+        auto *chooseOutput = new QPushButton(breezeIcon("document-open"), "Обзор CSS…");
         chooseOutput->setEnabled(false);
         rowButtons->addWidget(chooseInput);
         rowButtons->addWidget(chooseOutput);
@@ -578,13 +591,13 @@ public:
         connect(live, &QCheckBox::toggled, liveFields, &QWidget::setEnabled);
         proxy = new QLineEdit(stringValue(member(options, "proxy"), "http://{name}"));
         liveForm->addRow("Исходный адрес сайта", proxy);
-        auto *sourceAddress = browserLink();
+        auto *sourceAddress = new BrowserLink("external-link-symbolic");
         sourceAddress->setAccessibleName("Исходный адрес сайта");
         liveForm->addRow(QString(), sourceAddress);
         const auto updateSourceAddress = [this, sourceAddress] {
             const QString project = name->text().isEmpty() ? this->fallback : name->text();
             const QUrl url = sourceSiteUrl(proxy->text(), project);
-            setBrowserLink(sourceAddress, url, "link-ext");
+            sourceAddress->setUrl(url);
             sourceAddress->setToolTip(url.toDisplayString());
         };
         connect(proxy, &QLineEdit::textChanged, sourceAddress, updateSourceAddress);
@@ -597,11 +610,11 @@ public:
         const auto number = json_object_get_int64(portValue);
         port->setValue(number >= 1 && number <= 65535 ? int(number) : 8088);
         liveForm->addRow("Локальный порт", port);
-        auto *localAddress = browserLink();
+        auto *localAddress = new BrowserLink("link");
         localAddress->setToolTip("Новый порт начнёт работать после перезапуска Swatch.");
         liveForm->addRow("Адрес для браузера", localAddress);
         const auto updateAddress = [localAddress](int value) {
-            setBrowserLink(localAddress, QUrl(QStringLiteral("http://localhost:%1").arg(value)), "link");
+            localAddress->setUrl(QUrl(QStringLiteral("http://localhost:%1").arg(value)));
         };
         connect(port, &QSpinBox::valueChanged, localAddress, updateAddress);
         updateAddress(port->value());
@@ -622,7 +635,7 @@ public:
         phpErrorLog->setPlaceholderText("Путь к файлу error_log");
         phpErrorLog->setToolTip("Журнал ошибок PHP или Nginx. Относительный путь отсчитывается от основной папки проекта.");
         auto *phpLogRow = new QHBoxLayout;
-        auto *browsePhpLog = new QPushButton(settingsIcon("document-open"), "Обзор…");
+        auto *browsePhpLog = new QPushButton(breezeIcon("document-open"), "Обзор…");
         phpLogRow->addWidget(phpErrorLog, 1);
         phpLogRow->addWidget(browsePhpLog);
         advanced->addRow("Журнал ошибок PHP", phpLogRow);
@@ -685,9 +698,7 @@ public:
         layout->addWidget(hint);
         auto *buttons = new QHBoxLayout;
         auto *help = new QPushButton("Справка");
-        const QString iconDirectory = QCoreApplication::applicationDirPath() + "/icons/";
-        const char *helpIcon = help->iconSize().width() >= 22 ? "help-about" : "16/help-about";
-        help->setIcon(QIcon(iconDirectory + helpIcon + iconExtension()));
+        help->setIcon(breezeIcon("help-about"));
         help->setShortcut(QKeySequence(Qt::Key_F1));
         help->setToolTip("Справка по текущей вкладке (F1)");
         buttons->addWidget(help);
@@ -712,7 +723,7 @@ public:
         });
         buttons->addStretch();
         if (!creating) {
-            auto *newProject = new QPushButton(settingsIcon("folder-new"), "Новый проект…");
+            auto *newProject = new QPushButton(breezeIcon("folder-new"), "Новый проект…");
             buttons->addWidget(newProject);
             connect(newProject, &QPushButton::clicked, this, [this] {
                 if (!QProcess::startDetached(applicationFile("swatch"), {"--new-project"},
@@ -720,16 +731,16 @@ public:
                     showError("Не удалось открыть мастер создания проекта.");
             });
         }
-        auto *saveButton = new QPushButton(settingsIcon(creating ? "folder-new" : "save"),
-                                            creating ? "Создать проект" : "Сохранить");
+        auto *saveButton = new QPushButton(breezeIcon(creating ? "folder-new" : "document-save"),
+                                           creating ? "Создать проект" : "Сохранить");
         buttons->addWidget(saveButton);
         connect(saveButton, &QPushButton::clicked, this, [this] { save(); });
         if (!creating) {
-            auto *saveAndRestart = new QPushButton(settingsIcon("view-refresh"), "Сохранить и перезапустить");
+            auto *saveAndRestart = new QPushButton(breezeIcon("view-refresh"), "Сохранить и перезапустить");
             buttons->addWidget(saveAndRestart);
             connect(saveAndRestart, &QPushButton::clicked, this, [this] { save(true); });
         }
-        auto *cancel = new QPushButton(settingsIcon("window-close"), "Отмена");
+        auto *cancel = new QPushButton(breezeIcon("window-close"), "Отмена");
         buttons->addWidget(cancel);
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         layout->addLayout(buttons);
@@ -742,7 +753,7 @@ private:
     QFormLayout *page(QTabWidget *tabs, const QString &title, const QString &icon)
     {
         auto *scroll = new SettingsPage(false);
-        tabs->addTab(scroll, settingsIcon(icon), title);
+        tabs->addTab(scroll, breezeIcon(icon), title);
         return scroll->form;
     }
 
@@ -755,7 +766,7 @@ private:
     QLineEdit *directoryField(QFormLayout *form, const QString &label, const QString &value, bool root = false)
     {
         auto *field = new QLineEdit(value);
-        auto *button = new QPushButton(settingsIcon("folder-open"), "Обзор…");
+        auto *button = new QPushButton(breezeIcon("folder-open"), "Обзор…");
         auto *row = new QHBoxLayout;
         row->addWidget(field, 1);
         row->addWidget(button);
@@ -1054,7 +1065,7 @@ void newProject()
     form->addRow("Имя проекта", alias);
     const QDir current = QDir::current();
     auto *folder = new QLineEdit(current.absolutePath());
-    auto *browse = new QPushButton(settingsIcon("folder-open"), "Обзор…");
+    auto *browse = new QPushButton(breezeIcon("folder-open"), "Обзор…");
     auto *location = new QHBoxLayout;
     location->addWidget(folder, 1);
     location->addWidget(browse);
@@ -1066,9 +1077,9 @@ void newProject()
     });
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText("Далее");
-    buttons->button(QDialogButtonBox::Ok)->setIcon(settingsIcon("go-next"));
+    buttons->button(QDialogButtonBox::Ok)->setIcon(breezeIcon("go-next"));
     buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
-    buttons->button(QDialogButtonBox::Cancel)->setIcon(settingsIcon("dialog-cancel"));
+    buttons->button(QDialogButtonBox::Cancel)->setIcon(breezeIcon("dialog-cancel"));
     form->addRow(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &wizard, &QDialog::reject);
     QString path, name, replaceDigest;

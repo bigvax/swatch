@@ -76,8 +76,8 @@ Swatch сохраняет резервную копию в `%LOCALAPPDATA%\Swatc
 
 ## Сборка
 
-Используется MSYS2 MINGW64 с GCC, Qt 6, json-c, GLib, libevent, curl-winssl
-и Python. Собери библиотеку из исходников
+Используется MSYS2 MINGW64 с GCC, Qt 6 Widgets, Qt 6 SVG, json-c, GLib,
+libevent, curl-winssl и Python. Собери библиотеку из исходников
 [Lightning CSS v1.33.0](https://github.com/parcel-bundler/lightningcss/tree/v1.33.0)
 с установленным Rust-таргетом `x86_64-pc-windows-gnu`:
 

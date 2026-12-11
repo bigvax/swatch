@@ -13,8 +13,8 @@ LIVE_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags libevent libcurl)
 LIVE_LIBS ?= $(shell $(PKG_CONFIG) --libs libevent libcurl)
 TRAY_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags gio-2.0)
 TRAY_LIBS ?= $(shell $(PKG_CONFIG) --libs gio-2.0)
-VIEWER_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags Qt6Widgets)
-VIEWER_LIBS ?= $(shell $(PKG_CONFIG) --libs Qt6Widgets)
+VIEWER_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags Qt6Widgets Qt6Svg)
+VIEWER_LIBS ?= $(shell $(PKG_CONFIG) --libs Qt6Widgets Qt6Svg)
 SWATCH_VERSION := $(shell sed -n '1s/^# Swatch //p' doc/README.md)
 DEB_VERSION ?= $(SWATCH_VERSION)-1
 
@@ -28,23 +28,27 @@ ifeq ($(origin TRAY_LIBS),file)
 CORE_PC += gio-2.0
 endif
 ifeq ($(origin VIEWER_LIBS),file)
-VIEWER_PC = Qt6Widgets
+VIEWER_PC = Qt6Widgets Qt6Svg
 endif
 
 define check-pc
 	@missing="$$($(PKG_CONFIG) --print-errors --exists $(1) 2>&1)" || { \
 		printf '%s\n' "$$missing" '' 'Установи пакеты для сборки (Debian/Ubuntu):' \
-		'  sudo apt install build-essential pkg-config libjson-c-dev libevent-dev libcurl4-openssl-dev libglib2.0-dev qt6-base-dev' >&2; \
+		'  sudo apt install build-essential pkg-config libjson-c-dev libevent-dev libcurl4-openssl-dev libglib2.0-dev qt6-base-dev qt6-svg-dev' >&2; \
 		exit 1; \
 	}
 endef
 
-SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c
-HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h
+SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c src/breeze_desktop.c
+HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
-ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs build/icons/about.png build/icons/icon.png build/icons/swatch-log.png build/icons/swatch-settings.png build/icons/data-help.png build/icons/16/data-help.png build/icons/help-about.png build/icons/16/help-about.png $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/16/*.svg src/icons/settings/*/*.svg src/icons/settings/*/*.png))
+ICONS := $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/*.png src/icons/breeze/*/*.svg))
+ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs $(ICONS)
+ICON_HEADERS := src/breeze_icons.h src/breeze_svg.h
 LEGACY_ICONS := $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
+LEGACY_ICONS += $(addprefix build/icons/,play.svg stop.svg globe.svg log.svg refresh.svg configure.svg exit.svg data-information.svg data-error.svg data-success.svg help-about.svg help-about.png data-help.svg data-help.png)
+LEGACY_ICONS += $(wildcard build/icons/16/*.svg build/icons/16/*.png build/icons/settings/*/*.svg build/icons/settings/*/*.png)
 
 .PHONY: all swatch deb tarball clean remove-legacy-icons autoprefixer-runtime linux-autoprefixer-runtime
 all: swatch
@@ -80,14 +84,14 @@ ifdef CORE_PC
 endif
 	$(CC) $(CPPFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(CFLAGS) $(JSON_C_CFLAGS) $(LIVE_CFLAGS) $(TRAY_CFLAGS) -pthread $(LDFLAGS) -o $@ $(SOURCES) $(JSON_C_LIBS) $(LIVE_LIBS) $(TRAY_LIBS) -Lbuild/lib -llightningcss_c_bindings -Wl,-rpath,'$$ORIGIN/lib' $(LDLIBS)
 
-build/swatch-log: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h Makefile | build/icons/swatch-log.svg build/icons/swatch-log.png $(patsubst src/%,build/%,$(wildcard src/icons/settings/*/document-properties.*))
+build/swatch-log: src/log_viewer.cpp src/php_log.h src/log_file_reader.h src/settings_json.h $(ICON_HEADERS) Makefile | $(ICONS)
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif
 	mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
 
-build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h Makefile doc/README.md | build/icons/swatch-settings.svg build/icons/swatch-settings.png build/icons/icon.svg build/icons/icon.png
+build/swatch-settings: src/settings.cpp src/settings_protocol.h src/settings_json.h $(ICON_HEADERS) Makefile doc/README.md | $(ICONS)
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif

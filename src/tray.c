@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "tray.h"
+#include "breeze_desktop.h"
 #include "settings_protocol.h"
 
 #include <dlfcn.h>
@@ -62,7 +63,6 @@ static const guint tray_icon_sizes[] = {16, 22, 24, 32};
 
 struct menu_icon {
     GBytes *png;
-    char *svg;
 };
 
 struct tray {
@@ -77,6 +77,9 @@ struct tray {
     GBytes *pixmaps[STATE_ICON_COUNT];
     struct menu_icon menu_icons[MENU_ICON_COUNT];
     char *app_icons[STATE_ICON_COUNT], *info_icon, *error_icon, *notification_owner, *watcher_owner;
+    char *icons;
+    struct breeze_palette palette;
+    bool palette_loaded;
 
     guint notification_id;
     bool watcher_checked, tray_visible;
@@ -398,6 +401,14 @@ static bool menu_enabled(const struct tray *tray, int id)
     return true;
 }
 
+static void reload_menu_icons(struct tray *tray);
+
+static void menu_layout_updated(struct tray *tray)
+{
+    g_dbus_connection_emit_signal(tray->bus, NULL, MENU_PATH, MENU_IFACE, "LayoutUpdated",
+                                 g_variant_new("(ui)", ++tray->revision, ROOT), NULL);
+}
+
 static GVariant *entry_property(const struct tray *tray, int id, const char *name)
 {
     if (id == ROOT)
@@ -421,8 +432,8 @@ static GVariant *entry_property(const struct tray *tray, int id, const char *nam
     int index = id == TOGGLE && !running(tray) ? PLAY_MENU_ICON : id;
     const struct menu_icon *icon = &tray->menu_icons[index];
     if (g_str_equal(name, "icon-name"))
-        return g_variant_new_string(icon->svg ?: (icon->png ? "" : theme_icons[index]));
-    if (g_str_equal(name, "icon-data") && !icon->svg && icon->png)
+        return g_variant_new_string(icon->png ? "" : theme_icons[index]);
+    if (g_str_equal(name, "icon-data") && icon->png)
         return g_variant_new_from_bytes(G_VARIANT_TYPE("ay"), icon->png, TRUE);
     if (g_str_equal(name, "enabled"))
         return g_variant_new_boolean(menu_enabled(tray, id));
@@ -681,6 +692,36 @@ static void notifications_gone(GDBusConnection *bus, const char *name, gpointer 
     tray->notification_id = 0;
 }
 
+static void desktop_settings_changed(GDBusConnection *connection, const char *sender, const char *path,
+                                     const char *interface, const char *signal, GVariant *parameters, gpointer data)
+{
+    (void)connection;
+    (void)sender;
+    (void)path;
+    (void)interface;
+    (void)signal;
+    (void)parameters;
+    reload_menu_icons(data);
+}
+
+static void gtk_settings_changed(GSettings *settings, const gchar *key, gpointer data)
+{
+    (void)settings;
+    if (g_str_equal(key, "gtk-theme") || g_str_equal(key, "color-scheme"))
+        reload_menu_icons(data);
+}
+
+static void kde_settings_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                                 GFileMonitorEvent event, gpointer data)
+{
+    (void)monitor;
+    (void)file;
+    (void)other;
+    if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || event == G_FILE_MONITOR_EVENT_CREATED ||
+        event == G_FILE_MONITOR_EVENT_RENAMED || event == G_FILE_MONITOR_EVENT_MOVED_IN)
+        reload_menu_icons(data);
+}
+
 static void *serve_tray(void *data)
 {
     static const GDBusInterfaceVTable item = {.method_call = item_call, .get_property = item_property};
@@ -700,6 +741,34 @@ static void *serve_tray(void *data)
     guint menu_id = item_id ? g_dbus_connection_register_object(tray->bus, MENU_PATH,
                             node->interfaces[1], &menu, tray, NULL, &error) : 0;
     if (menu_id) {
+        reload_menu_icons(tray);
+        guint appearance = g_dbus_connection_signal_subscribe(tray->bus, BREEZE_PORTAL, BREEZE_PORTAL_SETTINGS,
+            "SettingChanged", BREEZE_PORTAL_PATH, BREEZE_APPEARANCE, G_DBUS_SIGNAL_FLAGS_NONE,
+            desktop_settings_changed, tray, NULL);
+        guint xfconf = desktop_matches("XFCE", NULL) ? g_dbus_connection_signal_subscribe(tray->bus,
+            BREEZE_XFCONF, BREEZE_XFCONF, "PropertyChanged", BREEZE_XFCONF_PATH, "xsettings", G_DBUS_SIGNAL_FLAGS_NONE,
+            desktop_settings_changed, tray, NULL) : 0;
+        g_autoptr(GSettings) gtk = breeze_gtk_settings();
+        if (gtk) {
+            g_signal_connect(gtk, "changed", G_CALLBACK(gtk_settings_changed), tray);
+            // GSettings only emits "changed" for keys that have been read with the handler connected.
+            g_autoptr(GSettingsSchema) schema = NULL;
+            g_object_get(gtk, "settings-schema", &schema, NULL);
+            const char *keys[] = {"gtk-theme", "color-scheme"};
+            for (size_t i = 0; i < G_N_ELEMENTS(keys); ++i) {
+                if (g_settings_schema_has_key(schema, keys[i])) {
+                    g_autoptr(GVariant) current = g_settings_get_value(gtk, keys[i]);
+                }
+            }
+        }
+        g_autoptr(GFileMonitor) kde = NULL;
+        if (desktop_matches("KDE", NULL)) {
+            g_autoptr(GFile) config = g_file_new_build_filename(g_get_user_config_dir(), "kdeglobals", NULL);
+            kde = g_file_monitor_file(config, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+            if (kde)
+                g_signal_connect(kde, "changed", G_CALLBACK(kde_settings_changed), tray);
+        }
+
         guint host_events = g_dbus_connection_signal_subscribe(tray->bus, WATCHER, WATCHER, NULL,
             WATCHER_PATH, NULL, G_DBUS_SIGNAL_FLAGS_NONE, host_changed, tray, NULL);
         guint properties = g_dbus_connection_signal_subscribe(tray->bus, WATCHER,
@@ -713,6 +782,11 @@ static void *serve_tray(void *data)
         close_status(tray);
         g_bus_unwatch_name(notifications);
         g_bus_unwatch_name(watcher);
+        if (kde)
+            g_file_monitor_cancel(kde);
+        if (xfconf)
+            g_dbus_connection_signal_unsubscribe(tray->bus, xfconf);
+        g_dbus_connection_signal_unsubscribe(tray->bus, appearance);
         g_dbus_connection_signal_unsubscribe(tray->bus, properties);
         g_dbus_connection_signal_unsubscribe(tray->bus, host_events);
         g_dbus_connection_unregister_object(tray->bus, menu_id);
@@ -751,8 +825,7 @@ static gboolean update_item(gpointer data)
             g_dbus_connection_emit_signal(tray->bus, NULL, ITEM_PATH, ITEM_IFACE, "NewToolTip", NULL, NULL);
             update_status(tray);
         }
-        g_dbus_connection_emit_signal(tray->bus, NULL, MENU_PATH, MENU_IFACE, "LayoutUpdated",
-                                     g_variant_new("(ui)", ++tray->revision, ROOT), NULL);
+        menu_layout_updated(tray);
     }
     return G_SOURCE_REMOVE;
 }
@@ -775,14 +848,19 @@ static void on_tray_thread(struct tray *tray, GSourceFunc callback)
 // GdkPixbuf is optional. Without its SVG loader, pass SVG paths to the desktop.
 struct icon_renderer {
     GObject *(*load)(const char *, int, int, gboolean, GError **);
+    GObject *(*load_stream)(GInputStream *, int, int, gboolean, GCancellable *, GError **);
     gboolean (*png)(GObject *, gchar **, gsize *, const char *, char **, char **, GError **);
 };
 
-static GBytes *render_menu_png(const struct icon_renderer *renderer, const char *path, int size)
+static GBytes *render_menu_png(const struct icon_renderer *renderer, const char *path, int size,
+                               const struct breeze_palette *palette)
 {
-    if (!path || !renderer->load || !renderer->png)
+    g_autofree char *svg = NULL;
+    if (!path || !renderer->load_stream || !renderer->png || !g_file_get_contents(path, &svg, NULL, NULL))
         return NULL;
-    g_autoptr(GObject) image = renderer->load(path, size, size, TRUE, NULL);
+    g_autofree char *themed = breeze_recolor(svg, palette);
+    g_autoptr(GInputStream) stream = g_memory_input_stream_new_from_data(themed ?: svg, -1, NULL);
+    g_autoptr(GObject) image = renderer->load_stream(stream, size, size, TRUE, NULL, NULL);
     if (!image)
         return NULL;
     g_autofree gchar *pixels = NULL;
@@ -826,54 +904,72 @@ static char *icon_path(const char *directory, const char *filename)
     return g_file_test(path, G_FILE_TEST_IS_REGULAR) ? g_steal_pointer(&path) : NULL;
 }
 
-static char *icon_uri(const char *directory, const char *filename)
+static void *open_icon_renderer(struct icon_renderer *renderer)
 {
-    g_autofree char *path = icon_path(directory, filename);
-    return path ? g_filename_to_uri(path, NULL, NULL) : NULL;
-}
-
-static void load_icons(struct tray *tray, const char *directory)
-{
-    struct icon_renderer renderer = {0};
-    // The library registers persistent GTypes, so it must stay mapped.
+    // GdkPixbuf registers persistent GTypes, so it must stay mapped.
     void *library = dlopen("libgdk_pixbuf-2.0.so.0", RTLD_NOW | RTLD_LOCAL | RTLD_NODELETE);
     if (library) {
-        renderer.load = dlsym(library, "gdk_pixbuf_new_from_file_at_scale");
-        renderer.png = dlsym(library, "gdk_pixbuf_save_to_bufferv");
+        renderer->load = dlsym(library, "gdk_pixbuf_new_from_file_at_scale");
+        renderer->load_stream = dlsym(library, "gdk_pixbuf_new_from_stream_at_scale");
+        renderer->png = dlsym(library, "gdk_pixbuf_save_to_bufferv");
     }
+    return library;
+}
 
+static void load_app_icons(struct tray *tray)
+{
+    struct icon_renderer renderer = {0};
+    void *library = open_icon_renderer(&renderer);
     const char *app_svgs[] = {"swatch-s.svg", "icon.svg"};
     for (size_t i = 0; i < STATE_ICON_COUNT; i++) {
-        tray->app_icons[i] = icon_path(directory, app_svgs[i]);
+        tray->app_icons[i] = icon_path(tray->icons, app_svgs[i]);
         tray->pixmaps[i] = render_tray_pixmaps(&renderer, tray->app_icons[i]);
     }
+    if (library)
+        dlclose(library);
+}
 
-    tray->info_icon = icon_uri(directory, "data-information.svg");
-    tray->error_icon = icon_uri(directory, "data-error.svg");
+static void reload_menu_icons(struct tray *tray)
+{
+    if (!tray->icons)
+        return;
+    const struct breeze_palette palette = breeze_desktop_palette(tray->bus);
+    if (tray->palette_loaded && memcmp(&palette, &tray->palette, sizeof palette) == 0)
+        return;
 
-    // Send the image itself so the panel can pick up artwork changes at the same path.
-    bool compact_menu = desktop_matches("GNOME", NULL);
-    g_autofree char *compact_dir = compact_menu ? g_build_filename(directory, "16", NULL) : NULL;
+    const bool initial = !tray->palette_loaded;
+    tray->palette = palette;
+    tray->palette_loaded = true;
+    struct icon_renderer renderer = {0};
+    void *library = open_icon_renderer(&renderer);
+    const bool compact = desktop_matches("GNOME", NULL);
+    g_autofree char *directory = g_build_filename(tray->icons, "breeze", compact ? "16" : "22", NULL);
     const char *menu_names[MENU_ICON_COUNT] = {
-        [TOGGLE] = "stop", [PLAY_MENU_ICON] = "play", [RESTART] = "refresh",
-        [BROWSER] = "globe", [SETTINGS] = "configure", [HISTORY] = "log",
-        [HELP] = "help-about", [QUIT] = "exit",
+        [TOGGLE] = "media-playback-stopped.svg", [PLAY_MENU_ICON] = "media-playback-playing.svg",
+        [RESTART] = "view-refresh.svg", [BROWSER] = "globe.svg", [SETTINGS] = "configure.svg",
+        [HISTORY] = "view-list-text.svg", [HELP] = "help-about.svg", [QUIT] = "application-exit.svg",
     };
     for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
         if (!menu_names[i])
             continue;
         struct menu_icon *icon = &tray->menu_icons[i];
-        g_autofree char *svg = g_strconcat(menu_names[i], ".svg", NULL);
-        g_autofree char *path = compact_dir ? icon_path(compact_dir, svg) : NULL;
-        bool compact_icon = path != NULL;
-        if (!path)
-            path = icon_path(directory, svg);
-        icon->png = render_menu_png(&renderer, path, compact_icon ? 32 : 44);
-        if (!icon->png)
-            icon->svg = g_steal_pointer(&path);
+        g_clear_pointer(&icon->png, g_bytes_unref);
+        g_autofree char *path = icon_path(directory, menu_names[i]);
+        icon->png = render_menu_png(&renderer, path, compact ? 32 : 44, &palette);
     }
     if (library)
         dlclose(library);
+
+    g_autofree char *info = g_build_filename(tray->icons, "breeze", "22", "data-information.svg", NULL);
+    g_autofree char *error = g_build_filename(tray->icons, "breeze", "22", "data-error.svg", NULL);
+    g_free(tray->info_icon);
+    g_free(tray->error_icon);
+    tray->info_icon = breeze_notification_uri(info, &palette);
+    tray->error_icon = breeze_notification_uri(error, &palette);
+    if (!initial) {
+        menu_layout_updated(tray);
+        update_status(tray);
+    }
 }
 
 static void free_tray(struct tray *tray)
@@ -895,12 +991,12 @@ static void free_tray(struct tray *tray)
     }
     for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
         g_clear_pointer(&tray->menu_icons[i].png, g_bytes_unref);
-        g_free(tray->menu_icons[i].svg);
     }
     g_free(tray->watcher_owner);
     g_free(tray->notification_owner);
     g_free(tray->info_icon);
     g_free(tray->error_icon);
+    g_free(tray->icons);
     g_free(tray);
 }
 
@@ -927,8 +1023,9 @@ struct tray *tray_start(const char *project, const char *config, const char *fal
     tray->journal_unit = g_strdup(journal_unit);
     tray->history_path = g_strdup(history_path);
     tray->url = g_strdup_printf("http://localhost:%u", port);
-    if (icons)
-        load_icons(tray, icons);
+    tray->icons = g_strdup(icons);
+    if (tray->icons)
+        load_app_icons(tray);
     atomic_init(&tray->requested_state, 0);
     sigset_t blocked, previous;
     sigemptyset(&blocked);
