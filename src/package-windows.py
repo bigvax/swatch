@@ -10,7 +10,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 SYSTEM_DLLS = set("""
-advapi32 authz bcrypt bcryptprimitives comdlg32 crypt32 dbghelp d3d9 d3d11 d3d12 dnsapi dwrite dwmapi dxgi gdi32 imm32
+advapi32 authz bcrypt bcryptprimitives comdlg32 crypt32 dbghelp d3d9 d3d11 d3d12 dnsapi dwrite dwmapi dxgi gdi32 imm32 mscms
 iphlpapi kernel32 mpr msvcrt netapi32 ntdll ole32 oleaut32 psapi rpcrt4 secur32 setupapi
 shcore shell32 shlwapi ucrtbase user32 userenv usp10 uxtheme version winhttp
 secur32 winmm wldap32 ws2_32 wtsapi32
