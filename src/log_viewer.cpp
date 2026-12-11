@@ -222,6 +222,8 @@ public:
         auto *detailLayout = new QVBoxLayout(detailPane);
         detailLayout->setContentsMargins(0, 0, 0, 0);
         auto *detailHeader = new QHBoxLayout;
+        detailIcon = new QLabel;
+        detailHeader->addWidget(detailIcon);
         detailHeader->addWidget(new QLabel(QStringLiteral("Подробности записи")), 1);
         hideDetails = new QPushButton(QStringLiteral("Скрыть"));
         hideDetails->setObjectName(QStringLiteral("logHideDetails"));
@@ -352,6 +354,7 @@ private:
         removeSelected->setIcon(actionIcon("edit-delete"));
         clear->setIcon(actionIcon("edit-clear-history"));
         hideDetails->setIcon(actionIcon("window-close"));
+        detailIcon->setPixmap(actionIcon("document-properties").pixmap(16, 16));
     }
 
     template<typename Update>
@@ -825,7 +828,7 @@ private:
     QCheckBox *onlyErrors;
     QPushButton *copy, *latest, *selectAll, *removeSelected, *clear;
     QPushButton *hideDetails = nullptr;
-    QLabel *status;
+    QLabel *status, *detailIcon;
 };
 }
 
