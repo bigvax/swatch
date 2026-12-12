@@ -14,6 +14,8 @@ Swatch помогает разрабатывать сайты локально �
   менялись PHP, шаблоны, HTML или JavaScript, страница перезагружается один раз.
   Для Live Reload открой сайт через прокси Swatch. Для просмотра с телефона
   в той же сети можно включить LAN-предпросмотр и отсканировать QR-код.
+- **Пользовательские задачи сборки.** Команды из `swatch.json` можно запускать
+  вручную или при изменении файлов. Вывод и код завершения видны в журнале проекта.
 - **Работа в фоне.** Из системного трея можно приостановить, возобновить
   или перезапустить наблюдение, открыть настройки и журнал проекта.
   Пункт «Открыть сайт» передаёт адрес проекта браузеру по умолчанию.
@@ -26,14 +28,14 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.19
+## Скачать Swatch 0.3.20
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.19/swatch-site_0.3.19-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.19/swatch-0.3.19-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.19/swatch-0.3.19-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.19/swatch-0.3.19-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-site_0.3.20-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-0.3.20-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-0.3.20-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-0.3.20-win-x64.zip) |
 
-[Страница релиза v0.3.19](https://github.com/bigvax/swatch/releases/tag/v0.3.19)
+[Страница релиза v0.3.20](https://github.com/bigvax/swatch/releases/tag/v0.3.20)
 
 Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer входят в сборки для Windows.
