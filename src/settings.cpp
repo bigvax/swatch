@@ -25,6 +25,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLockFile>
+#include <QListWidget>
+#include <QShortcut>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPlainTextEdit>
@@ -286,28 +288,80 @@ void addLanPreview(QFormLayout *form, QCheckBox *live, QCheckBox *lan, QSpinBox 
     refresh();
 }
 
-void showSettingsHelp(QWidget *parent, const QString &topic, const QString &description)
+void showSettingsHelp(QWidget *parent, const QString &topic)
 {
+    const QDir runtime(QCoreApplication::applicationDirPath());
+    QFile file;
+    for (const QString &root : QStringList{"doc/", "../doc/", "../../share/doc/swatch-site/"}) {
+        file.setFileName(runtime.filePath(root + "help.md"));
+        if (file.open(QIODevice::ReadOnly))
+            break;
+    }
+    const QStringList pages = file.isOpen()
+        ? QString::fromUtf8(file.readAll()).split("\n## ").mid(1) : QStringList{};
+    if (pages.isEmpty()) {
+        QMessageBox::warning(parent, "Справка Swatch", "Не удалось прочитать doc/help.md. Проверь установку Swatch.");
+        return;
+    }
+
     QDialog dialog(parent);
-    dialog.setWindowTitle("Справка — " + topic);
-    dialog.setMinimumWidth(460);
-
+    dialog.setWindowTitle("Справка Swatch");
+    dialog.resize(980, 720);
     auto *layout = new QVBoxLayout(&dialog);
-    layout->setContentsMargins(24, 22, 24, 20);
-    layout->setSpacing(14);
-
-    auto *heading = new QLabel(QStringLiteral("<h3 style='margin:0'>%1</h3>").arg(topic.toHtmlEscaped()));
-    heading->setTextFormat(Qt::RichText);
-    layout->addWidget(heading);
-
-    auto *text = new QLabel(QStringLiteral("<p style='margin:0; line-height:150%'>%1</p>")
-                                .arg(description.toHtmlEscaped()));
-    text->setTextFormat(Qt::RichText);
-    text->setWordWrap(true);
-    layout->addWidget(text);
-
+    auto *search = new QLineEdit;
+    search->setPlaceholderText("Поиск по всем разделам (Ctrl+F)");
+    search->setClearButtonEnabled(true);
+    layout->addWidget(search);
+    auto *row = new QHBoxLayout;
+    layout->addLayout(row, 1);
+    auto *contents = new QListWidget;
+    contents->setAccessibleName("Содержание");
+    row->addWidget(contents);
+    auto *view = new QTextBrowser;
+    view->setOpenLinks(false);
+    view->document()->setDocumentMargin(16);
+    view->document()->setBaseUrl(QUrl::fromLocalFile(QFileInfo(file).absoluteFilePath()));
+    row->addWidget(view, 1);
+    int initial = 0;
+    for (const auto &page : pages) {
+        const auto title = page.section('\n', 0, 0).trimmed();
+        if (title == topic)
+            initial = contents->count();
+        contents->addItem(title);
+    }
+    contents->setFixedWidth(contents->sizeHintForColumn(0) + 32);
+    QObject::connect(contents, &QListWidget::currentRowChanged, &dialog, [&](int index) {
+        if (index < 0) {
+            view->setPlainText("Совпадений нет. Попробуй другое слово.");
+            return;
+        }
+        view->setMarkdown("## " + pages.at(index));
+        view->moveCursor(QTextCursor::Start);
+        if (!search->text().trimmed().isEmpty())
+            view->find(search->text().trimmed());
+    });
+    QObject::connect(search, &QLineEdit::textChanged, &dialog, [&](const QString &value) {
+        const QString query = value.trimmed();
+        const int previous = contents->currentRow();
+        int first = -1;
+        contents->setCurrentRow(-1);
+        for (int i = 0; i < pages.size(); ++i) {
+            const bool match = pages.at(i).contains(query, Qt::CaseInsensitive);
+            contents->item(i)->setHidden(!match);
+            if (match && (first < 0 || i == previous))
+                first = i;
+        }
+        contents->setCurrentRow(first);
+    });
+    auto *find = new QShortcut(QKeySequence::Find, &dialog);
+    QObject::connect(find, &QShortcut::activated, search, [search] {
+        search->setFocus();
+        search->selectAll();
+    });
+    contents->setCurrentRow(initial);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+    buttons->button(QDialogButtonBox::Close)->setAutoDefault(false);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     dialog.exec();
@@ -863,23 +917,7 @@ public:
         help->setToolTip("Справка по текущей вкладке (F1)");
         buttons->addWidget(help);
         connect(help, &QPushButton::clicked, this, [this, tabs] {
-            static const char *const topics[] = {
-                "Основная папка проекта задаёт точку отсчёта для относительных путей. "
-                "В таблице «Файлы сборки» укажи исходный SCSS и готовый CSS для каждой пары. "
-                "Если исходники лежат отдельно, можно использовать абсолютные пути.",
-                "Выбери читаемый или компактный CSS. Для читаемого вывода можно задать тип и размер отступа. "
-                "Карты исходников помогают найти исходную строку SCSS в инструментах браузера.",
-                "Укажи исходный адрес работающего сайта и свободный локальный порт. "
-                "Для автоматического обновления открой ссылку «Адрес для браузера». "
-                "Папка наблюдения и список расширений определяют, какие изменения заметит Swatch.",
-                "Уведомления об изменениях и ошибках включаются отдельно. Здесь также настраиваются значок в трее и предупреждения Sass, "
-                "которые не нужно выводить.",
-                "Выбери Lightning CSS или Autoprefixer и укажи целевые браузеры в поле Browserslist. "
-                "Пункт «Без постобработки» оставляет только компиляцию Sass."
-            };
-            const int index = tabs->currentIndex();
-            if (index >= 0 && index < int(sizeof topics / sizeof *topics))
-                showSettingsHelp(this, tabs->tabText(index), QString::fromUtf8(topics[index]));
+            showSettingsHelp(this, tabs->tabText(tabs->currentIndex()));
         });
         buttons->addStretch();
         if (!creating) {
@@ -1339,6 +1377,10 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/swatch-settings" + iconExtension()));
     if (arguments.size() == 2 && arguments[1] == "--about") {
         showAbout();
+        return 0;
+    }
+    if (arguments.size() == 2 && arguments[1] == "--help") {
+        showSettingsHelp(nullptr, {});
         return 0;
     }
     const bool creating = arguments.size() == 2 && arguments[1] == "--new-project";

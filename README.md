@@ -4,6 +4,8 @@ Swatch помогает разрабатывать сайты локально �
 проекта, автоматически компилирует SCSS в CSS и обновляет открытую страницу
 в браузере.
 
+[Руководство с примерами и снимками настроек](doc/help.md) доступно и по F1 в окне настроек.
+
 ## Возможности
 
 - **Сборка SCSS.** Swatch пересобирает CSS при изменении исходников. Можно также
@@ -30,14 +32,14 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Скачать Swatch 0.3.21
+## Скачать Swatch 0.3.22
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-site_0.3.21-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-site_0.3.22-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64.zip) |
 
-[Страница релиза v0.3.21](https://github.com/bigvax/swatch/releases/tag/v0.3.21)
+[Страница релиза v0.3.22](https://github.com/bigvax/swatch/releases/tag/v0.3.22)
 
 Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer и esbuild входят в сборки для Windows.
