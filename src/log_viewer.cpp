@@ -249,7 +249,7 @@ public:
             });
         connect(view, &QListView::clicked, this, [this](const QModelIndex &index) { showDetails(index); });
         connect(view, &QListView::activated, this, [this](const QModelIndex &index) { showDetails(index); });
-        if (!journal || !phpFile.isEmpty()) {
+        if (!logFile.isEmpty() || !phpFile.isEmpty()) {
             auto *poll = new QTimer(this);
             poll->setInterval(400);
             connect(poll, &QTimer::timeout, this, [this] { pollFiles(); });
@@ -541,7 +541,7 @@ private:
         const QPersistentModelIndex top = view->indexAt(QPoint(0, 0));
         QScopedValueRollback<bool> update(changing, true);
         const auto number = lineNumber;
-        if (!journal)
+        if (!logFile.isEmpty())
             fileReader.poll(logFile, InitialLines, [this](const QByteArray &line, qint64 offset) {
                 if (line.trimmed().isEmpty())
                     return;
@@ -841,7 +841,7 @@ int main(int argc, char **argv)
     const QCommandLineOption managed(QStringLiteral("managed-file"), QStringLiteral("Собственный журнал проекта Swatch"));
     parser.addOptions({title, unit, file, config, managed});
     parser.process(app);
-    if (parser.value(unit).isEmpty() == parser.value(file).isEmpty())
+    if (parser.value(unit).isEmpty() && parser.value(file).isEmpty())
         parser.showHelp(2);
 
     LogViewer viewer(parser.value(title), parser.value(unit), parser.value(file), phpLogPath(parser.value(config)), parser.isSet(managed));

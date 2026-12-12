@@ -1,0 +1,399 @@
+#include "build_tasks.h"
+
+#include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef G_OS_WIN32
+#include <io.h>
+#include <windows.h>
+#else
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
+#define DEBOUNCE (200 * G_TIME_SPAN_MILLISECOND)
+#define LOG_LIMIT (128 * 1024)
+
+struct build_task {
+    struct build_tasks *owner;
+    char *name, *lock_path;
+    char **argv, **paths;
+    GSubprocess *process;
+    GByteArray *output;
+    GCancellable *read_cancel;
+    gint64 deadline;
+    int lock, status;
+    gboolean stopping, output_done, exited, truncated;
+};
+
+struct build_tasks {
+    GPtrArray *entries;
+    GMainContext *context;
+    char *root;
+    task_log_fn log;
+    void *log_data;
+    gboolean watches_files;
+};
+
+static void release_task(struct build_task *task)
+{
+    g_clear_object(&task->process);
+    g_clear_pointer(&task->output, g_byte_array_unref);
+    g_clear_object(&task->read_cancel);
+    if (task->lock >= 0) {
+        g_close(task->lock, NULL);
+        task->lock = -1;
+    }
+}
+
+static void free_task(gpointer data)
+{
+    struct build_task *task = data;
+    release_task(task);
+    g_free(task->name);
+    g_free(task->lock_path);
+    g_strfreev(task->argv);
+    g_strfreev(task->paths);
+    g_free(task);
+}
+
+static char *comparison_path(const char *path, const char *root)
+{
+    char *canonical = g_canonicalize_filename(path, root);
+#ifdef G_OS_WIN32
+    g_strdelimit(canonical, "\\", '/');
+    char *folded = g_utf8_casefold(canonical, -1);
+    g_free(canonical);
+    return folded;
+#else
+    return canonical;
+#endif
+}
+
+static gboolean under(const char *path, const char *directory)
+{
+    const size_t length = strlen(directory);
+    return g_str_has_prefix(path, directory) && (!path[length] || path[length] == '/' || directory[length - 1] == '/');
+}
+
+static gboolean readable_string(json_object *value)
+{
+    return json_object_is_type(value, json_type_string) &&
+        (size_t)json_object_get_string_len(value) == strlen(json_object_get_string(value)) &&
+        g_utf8_validate(json_object_get_string(value), -1, NULL);
+}
+
+static char **read_list(json_object *array, const char *root)
+{
+    if (!json_object_is_type(array, json_type_array) || !json_object_array_length(array))
+        return NULL;
+    g_auto(GStrv) values = g_new0(char *, json_object_array_length(array) + 1);
+    g_autofree char *base = root ? comparison_path(root, NULL) : NULL;
+    for (size_t i = 0; i < json_object_array_length(array); ++i) {
+        json_object *item = json_object_array_get_idx(array, i);
+        if (!readable_string(item))
+            return NULL;
+        const char *value = json_object_get_string(item);
+        if ((!i || root) && !*value)
+            return NULL;
+        if (root && (g_path_is_absolute(value) || strpbrk(value, "\\:*?")))
+            return NULL;
+        values[i] = root ? comparison_path(value, root) : g_strdup(value);
+        if (root && !under(values[i], base))
+            return NULL;
+    }
+    return g_steal_pointer(&values);
+}
+
+struct build_tasks *build_tasks_read(json_object *config, const char *root,
+                                     const char *config_path, char **error)
+{
+    struct build_tasks *tasks = g_new0(struct build_tasks, 1);
+    tasks->entries = g_ptr_array_new_with_free_func(free_task);
+    tasks->context = g_main_context_new();
+    tasks->root = g_strdup(root);
+    json_object *entries = NULL;
+    if (!json_object_object_get_ex(config, "tasks", &entries))
+        return tasks;
+    if (!json_object_is_type(entries, json_type_object)) {
+        *error = g_strdup("tasks должен быть объектом с именованными задачами.");
+        build_tasks_free(tasks);
+        return NULL;
+    }
+    json_object_object_foreach(entries, name, options) {
+        if (!*name || !g_utf8_validate(name, -1, NULL) || strpbrk(name, "\r\n\t") ||
+            !json_object_is_type(options, json_type_object)) {
+            *error = g_strdup("У каждой задачи в tasks должны быть имя и объект настроек.");
+            break;
+        }
+        struct build_task *task = g_new0(struct build_task, 1);
+        task->owner = tasks;
+        task->name = g_strdup(name);
+        task->lock = -1;
+        g_ptr_array_add(tasks->entries, task);
+        task->argv = read_list(json_object_object_get(options, "command"), NULL);
+        if (!task->argv) {
+            *error = g_strdup_printf("tasks.%s.command должен быть массивом из программы и её аргументов.", name);
+            break;
+        }
+        json_object *watch = NULL;
+        if (json_object_object_get_ex(options, "watch", &watch)) {
+            if (json_object_is_type(watch, json_type_array) && json_object_array_length(watch) == 0)
+                continue;
+            task->paths = read_list(watch, root);
+            if (!task->paths) {
+                *error = g_strdup_printf("tasks.%s.watch должен быть списком относительных путей внутри проекта.", name);
+                break;
+            }
+            tasks->watches_files = TRUE;
+        }
+    }
+    if (*error) {
+        build_tasks_free(tasks);
+        return NULL;
+    }
+
+    g_autofree char *config_key = comparison_path(config_path, NULL);
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        g_autofree char *key = g_strconcat(config_key, "\n", task->name, NULL);
+        g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
+        task->lock_path = g_build_filename(g_get_user_state_dir(), "swatch", "tasks", hash, NULL);
+    }
+    return tasks;
+}
+
+static gboolean matches(const struct build_task *task, const char *path, gboolean directory)
+{
+    for (char **watched = task->paths; watched && *watched; ++watched)
+        if (under(path, *watched) || (directory && under(*watched, path)))
+            return TRUE;
+    return FALSE;
+}
+
+gboolean build_tasks_watch(const struct build_tasks *tasks, const char *path, gboolean directory)
+{
+    if (!tasks->watches_files)
+        return FALSE;
+    g_autofree char *canonical = comparison_path(path, tasks->root);
+    for (guint i = 0; i < tasks->entries->len; ++i)
+        if (matches(g_ptr_array_index(tasks->entries, i), canonical, directory))
+            return TRUE;
+    return FALSE;
+}
+
+void build_tasks_changed(struct build_tasks *tasks, const char *path, gboolean directory)
+{
+    if (!tasks->watches_files)
+        return;
+    g_autofree char *canonical = comparison_path(path, tasks->root);
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        if (matches(task, canonical, directory))
+            task->deadline = g_get_monotonic_time() + DEBOUNCE;
+    }
+}
+
+enum lock_result { LOCKED, BUSY, LOCK_ERROR };
+
+static enum lock_result lock_task(struct build_task *task)
+{
+    g_autofree char *directory = g_path_get_dirname(task->lock_path);
+    if (g_mkdir_with_parents(directory, 0700) < 0)
+        return LOCK_ERROR;
+#ifdef G_OS_WIN32
+    task->lock = g_open(task->lock_path, O_CREAT | O_RDWR | _O_NOINHERIT, 0600);
+    if (task->lock < 0)
+        return LOCK_ERROR;
+    OVERLAPPED range = {0};
+    if (LockFileEx((HANDLE)_get_osfhandle(task->lock), LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                   0, 1, 0, &range))
+        return LOCKED;
+    gboolean busy = GetLastError() == ERROR_LOCK_VIOLATION;
+#else
+    task->lock = g_open(task->lock_path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (task->lock < 0)
+        return LOCK_ERROR;
+    if (flock(task->lock, LOCK_EX | LOCK_NB) == 0)
+        return LOCKED;
+    gboolean busy = errno == EWOULDBLOCK;
+#endif
+    release_task(task);
+    return busy ? BUSY : LOCK_ERROR;
+}
+
+static void log_message(const struct build_task *task, const char *prefix, const char *message)
+{
+    g_autofree char *line = g_strdup_printf("%sЗадача «%s»: %s", prefix, task->name, message);
+    task->owner->log(line, task->owner->log_data);
+}
+
+static void log_output(const struct build_task *task, gboolean failed)
+{
+    if (task->truncated)
+        log_message(task, "Warning: ", "в журнале сохранён только конец вывода (128 КиБ).");
+    if (!task->output->len)
+        return;
+    g_autofree char *text = g_utf8_make_valid((const char *)task->output->data, task->output->len);
+    g_auto(GStrv) lines = g_strsplit_set(text, "\r\n", -1);
+    for (char **line = lines; *line; ++line)
+        if (**line)
+            log_message(task, failed ? "Error: " : "", *line);
+}
+
+static void complete_task(struct build_task *task)
+{
+    if (!task->exited || !task->output_done)
+        return;
+    if (!task->stopping) {
+        log_output(task, task->status != 0);
+        g_autofree char *status = g_strdup_printf("код выхода %d.", task->status);
+        log_message(task, task->status ? "Error: " : "Ok: ", status);
+    }
+    release_task(task);
+}
+
+static void read_output(GObject *source, GAsyncResult *result, gpointer data)
+{
+    struct build_task *task = data;
+    GInputStream *stream = G_INPUT_STREAM(source);
+    g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(stream, result, NULL);
+    gsize size = 0;
+    const void *chunk = bytes ? g_bytes_get_data(bytes, &size) : NULL;
+    if (!size) {
+        task->output_done = TRUE;
+        complete_task(task);
+        return;
+    }
+    if (task->output->len + size > LOG_LIMIT) {
+        g_byte_array_remove_range(task->output, 0, task->output->len + size - LOG_LIMIT);
+        task->truncated = TRUE;
+    }
+    g_byte_array_append(task->output, chunk, size);
+    g_main_context_push_thread_default(task->owner->context);
+    g_input_stream_read_bytes_async(stream, 4096, G_PRIORITY_DEFAULT, task->read_cancel, read_output, task);
+    g_main_context_pop_thread_default(task->owner->context);
+}
+
+static void task_finished(GObject *source, GAsyncResult *result, gpointer data)
+{
+    struct build_task *task = data;
+    gboolean waited = g_subprocess_wait_finish(G_SUBPROCESS(source), result, NULL);
+    task->status = waited && g_subprocess_get_if_exited(task->process) ?
+        g_subprocess_get_exit_status(task->process) : 1;
+    task->exited = TRUE;
+    complete_task(task);
+}
+
+static enum lock_result start_task(struct build_task *task)
+{
+    task->status = 1;
+    const enum lock_result lock = lock_task(task);
+    if (lock != LOCKED) {
+        if (lock == LOCK_ERROR)
+            log_message(task, "Error: ", "не удалось заблокировать задачу.");
+        return lock;
+    }
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
+    g_subprocess_launcher_set_cwd(launcher, task->owner->root);
+    g_autoptr(GError) error = NULL;
+    task->process = g_subprocess_launcher_spawnv(launcher, (const gchar *const *)task->argv, &error);
+    if (!task->process) {
+        task->status = 127;
+        log_message(task, "Error: ", error->message);
+        release_task(task);
+        return LOCK_ERROR;
+    }
+    log_message(task, "", "запуск.");
+    task->stopping = task->exited = task->output_done = task->truncated = FALSE;
+    task->output = g_byte_array_new();
+    task->read_cancel = g_cancellable_new();
+    g_main_context_push_thread_default(task->owner->context);
+    g_subprocess_wait_async(task->process, NULL, task_finished, task);
+    g_input_stream_read_bytes_async(g_subprocess_get_stdout_pipe(task->process), 4096,
+                                    G_PRIORITY_DEFAULT, task->read_cancel, read_output, task);
+    g_main_context_pop_thread_default(task->owner->context);
+    return LOCKED;
+}
+
+gboolean build_tasks_pending(const struct build_tasks *tasks)
+{
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        if (task->process || task->deadline)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+void build_tasks_tick(struct build_tasks *tasks, task_log_fn log, void *data)
+{
+    tasks->log = log;
+    tasks->log_data = data;
+    for (unsigned i = 0; i < 32 && g_main_context_iteration(tasks->context, FALSE); ++i)
+        ;
+    const gint64 now = g_get_monotonic_time();
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        if (!task->process && task->deadline && task->deadline <= now)
+            task->deadline = start_task(task) == BUSY ? now + DEBOUNCE : 0;
+    }
+}
+
+void build_tasks_stop(struct build_tasks *tasks)
+{
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        task->deadline = 0;
+        if (task->process) {
+            task->stopping = TRUE;
+            g_cancellable_cancel(task->read_cancel);
+            if (!task->exited)
+                g_subprocess_force_exit(task->process);
+        }
+    }
+    while (build_tasks_pending(tasks))
+        g_main_context_iteration(tasks->context, TRUE);
+}
+
+void build_tasks_free(struct build_tasks *tasks)
+{
+    if (!tasks)
+        return;
+    build_tasks_stop(tasks);
+    g_ptr_array_unref(tasks->entries);
+    g_main_context_unref(tasks->context);
+    g_free(tasks->root);
+    g_free(tasks);
+}
+
+int build_tasks_run(struct build_tasks *tasks, const char *name, task_log_fn log,
+                    void *data, task_cancel_fn cancelled)
+{
+    tasks->log = log;
+    tasks->log_data = data;
+    for (guint i = 0; i < tasks->entries->len; ++i) {
+        struct build_task *task = g_ptr_array_index(tasks->entries, i);
+        if (strcmp(name, task->name))
+            continue;
+        const enum lock_result started = start_task(task);
+        if (started == BUSY)
+            log_message(task, "Error: ", "уже выполняется.");
+        while (task->process) {
+            if (cancelled && cancelled()) {
+                build_tasks_stop(tasks);
+                return 130;
+            }
+            if (!g_main_context_iteration(tasks->context, FALSE))
+                g_usleep(20000);
+        }
+        return task->status;
+    }
+    g_autofree char *message = g_strdup_printf("Error: Задача «%s» не найдена.", name);
+    log(message, data);
+    return 1;
+}

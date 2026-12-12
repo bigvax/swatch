@@ -1,3 +1,4 @@
+#include "build_tasks.h"
 #include "breeze_icons.h"
 #include "settings_json.h"
 #include "settings_protocol.h"
@@ -85,6 +86,7 @@ struct Project {
     QStringList warnings;
     QList<Target> targets;
     LiveSettings live;
+    std::unique_ptr<build_tasks, decltype(&build_tasks_free)> tasks{nullptr, build_tasks_free};
 };
 
 QByteArray readFile(const QString &path)
@@ -341,6 +343,14 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     }
     if (checkRuntime && !readLiveSettings(field("liveReload"), data, error))
         return false;
+    char *taskError = nullptr;
+    data.tasks.reset(build_tasks_read(config.get(), data.directory.toUtf8().constData(),
+                                       data.config.toUtf8().constData(), &taskError));
+    const std::unique_ptr<char, decltype(&g_free)> diagnostic(taskError, g_free);
+    if (!data.tasks) {
+        error = QString::fromUtf8(diagnostic.get());
+        return false;
+    }
     project = std::move(data);
     return true;
 }
@@ -629,6 +639,23 @@ QString chooseProject()
     }
 }
 
+void writeProjectLog(const QString &path, const QString &message)
+{
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+        const auto now = QDateTime::currentDateTime();
+        const QByteArray prefix = now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate).toLatin1() + '\t';
+        QByteArray entries;
+        for (const auto &line : message.split('\n')) {
+            if (!line.isEmpty())
+                entries += prefix + line.toUtf8() + '\n';
+        }
+        file.write(entries);
+    }
+    if (!message.trimmed().isEmpty())
+        out(message.trimmed());
+}
+
 class Watcher : public QObject
 {
 public:
@@ -652,7 +679,20 @@ public:
         connect(&scanTimer, &QTimer::timeout, this, [this] { checkChanges(worker.state() != QProcess::NotRunning); });
         const auto scheduleScan = [this] { if (!scanTimer.isActive()) scanTimer.start(); };
         connect(&files, &QFileSystemWatcher::directoryChanged, this, scheduleScan);
-        connect(&files, &QFileSystemWatcher::fileChanged, this, scheduleScan);
+        connect(&files, &QFileSystemWatcher::fileChanged, this, [this, scheduleScan](const QString &path) {
+            scheduleScan();
+            if (running) {
+                build_tasks_changed(this->project.tasks.get(), path.toUtf8().constData(), FALSE);
+                if (build_tasks_pending(this->project.tasks.get()) && !taskTimer.isActive())
+                    taskTimer.start();
+            }
+        });
+        taskTimer.setInterval(40);
+        connect(&taskTimer, &QTimer::timeout, this, [this] {
+            build_tasks_tick(this->project.tasks.get(), taskLog, this);
+            if (!build_tasks_pending(this->project.tasks.get()))
+                taskTimer.stop();
+        });
         pageTimer.setSingleShot(true);
         pageTimer.setInterval(200);
         connect(&pageTimer, &QTimer::timeout, this, [this] {
@@ -766,6 +806,7 @@ public:
     ~Watcher()
     {
         running = false;
+        build_tasks_stop(project.tasks.get());
         live_stop(preview);
         if (worker.state() != QProcess::NotRunning) {
             worker.kill();
@@ -867,19 +908,12 @@ private:
 
     void log(const QString &message)
     {
-        QFile file(logPath());
-        if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-            const auto now = QDateTime::currentDateTime();
-            const QByteArray prefix = now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate).toLatin1() + '\t';
-            QByteArray entries;
-            for (const auto &line : message.split('\n')) {
-                if (!line.isEmpty())
-                    entries += prefix + line.toUtf8() + '\n';
-            }
-            file.write(entries);
-        }
-        if (!message.trimmed().isEmpty())
-            out(message.trimmed());
+        writeProjectLog(logPath(), message);
+    }
+
+    static void taskLog(const char *message, void *data)
+    {
+        static_cast<Watcher *>(data)->log(QString::fromUtf8(message));
     }
 
     void logBuildDiagnostics(bool finished = false)
@@ -945,12 +979,13 @@ private:
     }
 
     template<typename Record>
-    void scanTree(const QString &root, const LiveSettings *filter, QSet<QString> &directories, Record record)
+    void scanTree(const QString &root, const LiveSettings *filter, QSet<QString> &directories, Record record, const build_tasks *tasks = nullptr)
     {
         QStringList queue{root};
         for (qsizetype i = 0; i < queue.size(); i++) {
             const QString directory = queue[i];
-            if (filter && filter->ignores(directory))
+            if ((filter && filter->ignores(directory)) ||
+                (tasks && !build_tasks_watch(tasks, directory.toUtf8().constData(), TRUE)))
                 continue;
             directories.insert(directory);
             const auto entries = QDir(directory).entryInfoList(QDir::Dirs | QDir::Files | QDir::Hidden |
@@ -972,7 +1007,7 @@ private:
         if (!running)
             return;
         QSet<QString> directories, watchedFiles;
-        Snapshot scss, pages, outputs;
+        Snapshot scss, pages, outputs, taskFiles;
         const auto add = [&watchedFiles](Snapshot &snapshot, const QFileInfo &entry) {
             const QString path = entry.absoluteFilePath();
             watchedFiles.insert(path);
@@ -991,6 +1026,22 @@ private:
                 }
             });
         }
+        auto *tasks = project.tasks.get();
+        if (build_tasks_watch(tasks, project.directory.toUtf8().constData(), TRUE)) {
+            scanTree(project.directory, nullptr, directories, [&](const QFileInfo &entry) {
+                if (build_tasks_watch(tasks, entry.absoluteFilePath().toUtf8().constData(), FALSE))
+                    add(taskFiles, entry);
+            }, tasks);
+        }
+        if (!initialize) {
+            QSet<QString> changed;
+            collectChanges(taskSnapshot, taskFiles, changed);
+            for (const auto &path : changed)
+                build_tasks_changed(tasks, path.toUtf8().constData(), FALSE);
+            if (build_tasks_pending(tasks) && !taskTimer.isActive())
+                taskTimer.start();
+        }
+        taskSnapshot = std::move(taskFiles);
         syncPaths(files.directories(), directories);
         syncPaths(files.files(), watchedFiles);
         if (!initialize) {
@@ -1046,6 +1097,8 @@ private:
         timer.stop();
         scanTimer.stop();
         pageTimer.stop();
+        taskTimer.stop();
+        build_tasks_stop(project.tasks.get());
         stopPreview();
         const auto watched = files.directories() + files.files();
         if (!watched.isEmpty())
@@ -1077,6 +1130,8 @@ private:
         pageTimer.stop();
         if (project.phpLog != updated.phpLog)
             php_log_watch_start(&phpWatch, updated.phpLog.constData());
+        taskTimer.stop();
+        build_tasks_stop(project.tasks.get());
         project = std::move(updated);
         resume();
     }
@@ -1090,9 +1145,9 @@ private:
     Project project;
     QString alias, key;
     QFileSystemWatcher files;
-    Snapshot scssSnapshot, pageSnapshot, outputSnapshot;
+    Snapshot scssSnapshot, pageSnapshot, outputSnapshot, taskSnapshot;
     QSet<QString> scssChanges, buildChanges, pageChanges;
-    QTimer timer, scanTimer, pageTimer, diagnosticsTimer, notificationTimer;
+    QTimer timer, scanTimer, pageTimer, diagnosticsTimer, notificationTimer, taskTimer;
     struct php_log_watch phpWatch{};
     QProcess worker, editor;
     QByteArray buildDiagnostics;
@@ -1122,10 +1177,10 @@ int main(int argc, char **argv)
 {
     // The tray starts --once as a helper; it does not need to load a GUI platform.
     const QSet<QByteArray> consoleOnly{"--once", "-o", "--check-config", "--init", "-i",
-        "--version", "-v", "--help", "-h", "--status", "-t", "--stop", "-x", "--restart-running", "--logs", "-l"};
+        "--version", "-v", "--help", "-h", "--status", "-t", "--stop", "-x", "--restart-running", "--logs", "-l", "--task"};
     bool console = false;
     for (int i = 1; i < argc && QByteArray(argv[i]) != "--"; i++)
-        console |= consoleOnly.contains(QByteArray(argv[i]));
+        console |= consoleOnly.contains(QByteArray(argv[i])) || QByteArray(argv[i]).startsWith("--task=");
     std::unique_ptr<QCoreApplication> app(console ? new QCoreApplication(argc, argv)
                                                   : static_cast<QCoreApplication *>(new QApplication(argc, argv)));
     app->setApplicationName("Swatch");
@@ -1142,6 +1197,7 @@ int main(int argc, char **argv)
         {"use-existing", "Добавить проект с существующим swatch.json. Используется с --init."},
         {"replace-config", "Заменить swatch.json с резервной копией. Используется с --init --config.", "sha256"},
         {{"o","once"}, "Собрать CSS один раз."},
+        {"task", "Запустить пользовательскую задачу сборки.", "имя"},
         {"check-config", "Проверить настройки."},
         {"project-dir", "Каталог проекта для проверки временного файла настроек.", "directory"},
         {"settings", "Открыть настройки."},
@@ -1157,6 +1213,17 @@ int main(int argc, char **argv)
 
     QString alias = cli.positionalArguments().value(0);
     const QString explicitConfig = cli.value("config");
+    const bool runTask = cli.isSet("task");
+    if (runTask) {
+        const QStringList actions{"init", "once", "check-config", "settings", "new-project", "start",
+                                   "status", "stop", "restart", "restart-running", "logs"};
+        for (const auto &action : actions) {
+            if (cli.isSet(action)) {
+                out("Опцию --task нужно использовать отдельно от других действий.", stderr);
+                return 1;
+            }
+        }
+    }
     const bool useExisting = cli.isSet("use-existing");
     const bool replace = cli.isSet("replace-config");
     const QByteArray digest = cli.value("replace-config").toLatin1();
@@ -1234,6 +1301,17 @@ int main(int argc, char **argv)
         return 0;
     if (cli.isSet("once"))
         return buildProject(project);
+    if (runTask) {
+        QString logPath = statePath(key + ".log");
+        if (!QDir().mkpath(QFileInfo(logPath).absolutePath())) {
+            out("Не удалось открыть журнал проекта.", stderr);
+            return 1;
+        }
+        return build_tasks_run(project.tasks.get(), cli.value("task").toUtf8().constData(),
+            [](const char *message, void *data) {
+                writeProjectLog(*static_cast<const QString *>(data), QString::fromUtf8(message));
+            }, &logPath, nullptr);
+    }
 
     QFileInfo state(statePath(key + ".lock"));
     if (!QDir().mkpath(state.absolutePath()))

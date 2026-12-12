@@ -22,6 +22,7 @@
 #include <unistd.h>
 #include "css_format.h"
 #include "history.h"
+#include "build_tasks.h"
 #include "lightning.h"
 #include "live.h"
 #include "php_log_watch.h"
@@ -344,11 +345,11 @@ static int run_with_diagnostics(char *const argv[], bool *warnings)
     return result;
 }
 
-enum swatch_action { FOREGROUND, START, STATUS, STOP, RESTART, LOGS, INIT, SETTINGS, NEW_PROJECT, CHECK_CONFIG, RESTART_RUNNING };
+enum swatch_action { FOREGROUND, START, STATUS, STOP, RESTART, LOGS, INIT, SETTINGS, NEW_PROJECT, CHECK_CONFIG, RESTART_RUNNING, RUN_TASK };
 
 enum cli_option {
     OPT_UNKNOWN, OPT_INIT, OPT_START, OPT_STATUS, OPT_STOP, OPT_RESTART, OPT_LOGS,
-    OPT_ONCE, OPT_CONFIG, OPT_SETTINGS, OPT_NEW_PROJECT, OPT_CHECK_CONFIG, OPT_RESTART_RUNNING, OPT_VERSION, OPT_HELP, OPT_END
+    OPT_ONCE, OPT_CONFIG, OPT_SETTINGS, OPT_NEW_PROJECT, OPT_CHECK_CONFIG, OPT_RESTART_RUNNING, OPT_VERSION, OPT_HELP, OPT_TASK, OPT_END
 };
 
 static const struct {
@@ -369,6 +370,7 @@ static const struct {
     [OPT_RESTART_RUNNING] = {NULL, "--restart-running", NULL, "Перезапустить работающий фоновый проект.", RESTART_RUNNING},
     [OPT_VERSION] = {"-v", "--version", NULL, "Показать версию Swatch."},
     [OPT_HELP] = {"-h", "--help", NULL, "Показать эту справку."},
+    [OPT_TASK] = {NULL, "--task", "ИМЯ", "Запустить пользовательскую задачу сборки.", RUN_TASK},
     [OPT_END] = {NULL, "--", NULL, "Считать следующие аргументы позиционными."}
 };
 
@@ -386,7 +388,7 @@ static int start_service(char *unit, const char *config, const char *project, co
 {
     const char *const inherited[] = {
         "PATH", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "DISPLAY", "WAYLAND_DISPLAY",
-        "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+        "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
         "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "GTK_THEME", "SWATCH_SASS"
     };
     char *executable = realpath("/proc/self/exe", NULL);
@@ -473,6 +475,9 @@ static int background(enum swatch_action action, const char *config, const char 
         result = run((char *[]){"systemctl", "--user", "--no-pager", "status", "--", unit, NULL});
     } else if (action == LOGS) {
         result = run((char *[]){"journalctl", "--user", "--no-pager", "-n", "50", "-u", unit, NULL});
+        g_autofree char *file = history_path(unit);
+        if (g_file_test(file, G_FILE_TEST_IS_REGULAR))
+            result = run((char *[]){"tail", "-n", "50", "--", file, NULL});
     } else {
         // systemctl is-active distinguishes a loaded inactive unit (3) from an absent unit (4).
         int state = run((char *[]){"systemctl", "--user", "is-active", "--quiet", "--", unit, NULL});
@@ -941,7 +946,7 @@ static void watcher_close(struct watcher *watcher)
     *watcher = (struct watcher){.fd = -1};
 }
 
-static bool watch_tree(struct watcher *watcher, char *directory, const struct live_settings *live)
+static bool watch_tree(struct watcher *watcher, char *directory, const struct live_settings *live, const struct build_tasks *tasks)
 {
     watcher_close(watcher);
     watcher->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -956,7 +961,9 @@ static bool watch_tree(struct watcher *watcher, char *directory, const struct li
     while ((errno = 0, entry = fts_read(tree))) {
         if (entry->fts_info == FTS_D && entry->fts_level > 0 &&
             (!strncmp(entry->fts_name, STAGING_PREFIX, sizeof STAGING_PREFIX - 1) ||
-             (live && ignored_path(live, entry->fts_path)))) {
+             (live && ignored_path(live, entry->fts_path)) ||
+             (tasks && (ignored_path(&(struct live_settings){0}, entry->fts_path) ||
+                        !build_tasks_watch(tasks, entry->fts_path, TRUE))))) {
             fts_set(tree, entry, FTS_SKIP);
             continue;
         }
@@ -1002,7 +1009,7 @@ static bool watch_tree(struct watcher *watcher, char *directory, const struct li
 }
 
 static bool handle_events(struct watcher *watcher, const struct live_settings *live, bool own_build,
-                          bool *refresh, bool *pending, GHashTable *changes)
+                          bool *refresh, bool *pending, GHashTable *changes, struct build_tasks *tasks)
 {
     _Alignas(struct inotify_event) char buffer[65536];
     ssize_t size;
@@ -1016,6 +1023,8 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
                 if (event->mask & IN_Q_OVERFLOW)
                     puts("Warning: очередь событий файлов переполнена, часть путей могла быть пропущена.");
                 *refresh = *pending = true;
+                if (tasks && (event->mask & IN_Q_OVERFLOW))
+                    build_tasks_changed(tasks, ".", TRUE);
                 continue;
             }
             if (!event->len)
@@ -1027,7 +1036,16 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
             const bool relevant = !live || !ignored_path(live, path);
             const bool changed = event->mask & (IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
             const bool scss = extension(path, ".scss");
-            if (relevant && directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
+            if (tasks) {
+                if (!ignored_path(&(struct live_settings){0}, path)) {
+                    if (directory && build_tasks_watch(tasks, path, TRUE) &&
+                        (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
+                        *refresh = true;
+                        build_tasks_changed(tasks, path, TRUE);
+                    } else if (!directory && (changed || (event->mask & IN_CREATE)))
+                        build_tasks_changed(tasks, path, FALSE);
+                }
+            } else if (relevant && directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
                 *refresh = *pending = true;
             } else if (relevant && !directory && changed &&
                        (!live ? scss : !scss && tracked(live, path) && !(own_build && generated(live, path)))) {
@@ -1044,8 +1062,8 @@ static bool process_events(struct watcher *watcher, char *root, const struct liv
                            bool own_build, long long *deadline, GHashTable *changes)
 {
     bool refresh = false, pending = false;
-    if (!handle_events(watcher, live, own_build, &refresh, &pending, changes) ||
-        (refresh && !watch_tree(watcher, root, live))) {
+    if (!handle_events(watcher, live, own_build, &refresh, &pending, changes, NULL) ||
+        (refresh && !watch_tree(watcher, root, live, NULL))) {
         fprintf(stderr, "Error: Ошибка наблюдения за %s: %s\n", root, strerror(errno));
         return false;
     }
@@ -1065,20 +1083,35 @@ static void log_file_changes(GHashTable *paths, const char *status, const char *
     g_hash_table_remove_all(paths);
 }
 
-static bool watch(json_object *config, char *directory, const char *project, struct live_settings *live,
-                  struct tray *tray, enum tray_action *action)
+static void task_log(const char *message, void *data)
 {
-    struct watcher scss = {.fd = -1}, pages = {.fd = -1};
+    (void)data;
+    puts(message);
+}
+
+static gboolean task_cancelled(void)
+{
+    return stopped != 0;
+}
+
+static bool watch(json_object *config, char *directory, const char *project, struct live_settings *live,
+                  struct tray *tray, enum tray_action *action, char *base, struct build_tasks *tasks)
+{
+    struct watcher scss = {.fd = -1}, pages = {.fd = -1}, task_files = {.fd = -1};
     g_autoptr(GHashTable) scss_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
     g_autoptr(GHashTable) page_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
-    if (!watch_tree(&scss, directory, NULL)) {
+    if (!watch_tree(&scss, directory, NULL, NULL)) {
         perror(directory);
         notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", true);
         watcher_close(&scss);
         return false;
     }
+    if (build_tasks_watch(tasks, base, TRUE) && !watch_tree(&task_files, base, NULL, tasks)) {
+        fprintf(stderr, "Error: Не удалось запустить наблюдение за задачами: %s\n", strerror(errno));
+        watcher_close(&task_files);
+    }
     struct live_server *server = NULL;
-    if (live->proxy && watch_tree(&pages, live->root, live))
+    if (live->proxy && watch_tree(&pages, live->root, live, NULL))
         server = live_start(live->proxy, live->port, live->lan);
     if (server) {
         printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
@@ -1105,15 +1138,22 @@ static bool watch(json_object *config, char *directory, const char *project, str
     if (ok && reload_css && ready_css && !pages_at)
         live_notify(server, RELOAD_CSS);
     while (ok && !stopped) {
+        build_tasks_tick(tasks, task_log, NULL);
         long long next = scss_at && (!pages_at || scss_at < pages_at) ? scss_at : pages_at;
         if ((server || (php_log && *php_log)) && (!next || diagnostics_at < next))
             next = diagnostics_at;
+        if (build_tasks_pending(tasks)) {
+            const long long task_poll = milliseconds() + 40;
+            if (!next || task_poll < next)
+                next = task_poll;
+        }
         long long remaining = next ? next - milliseconds() : -1;
         struct pollfd descriptors[] = {
             {.fd = scss.fd, .events = POLLIN},
             {.fd = pages.fd, .events = POLLIN},
             {.fd = tray_fd(tray), .events = POLLIN},
-            {.fd = termination_fd, .events = POLLIN}
+            {.fd = termination_fd, .events = POLLIN},
+            {.fd = task_files.fd, .events = POLLIN}
         };
         int ready = poll(descriptors, sizeof descriptors / sizeof descriptors[0],
                          next ? (remaining > 0 ? (int)remaining : 0) : -1);
@@ -1138,6 +1178,14 @@ static bool watch(json_object *config, char *directory, const char *project, str
         if ((descriptors[1].revents & POLLIN) && !process_events(&pages, live->root, live, false, &pages_at, page_changes)) {
             ok = false;
             break;
+        }
+        if (descriptors[4].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
+            bool refresh = false, pending = false;
+            if (!handle_events(&task_files, NULL, false, &refresh, &pending, NULL, tasks) ||
+                (refresh && !watch_tree(&task_files, base, NULL, tasks))) {
+                fprintf(stderr, "Error: Наблюдение за задачами остановлено: %s\n", strerror(errno));
+                watcher_close(&task_files);
+            }
         }
         bool css_ready = false;
         long long now = milliseconds();
@@ -1188,6 +1236,8 @@ static bool watch(json_object *config, char *directory, const char *project, str
     live_stop(server);
     watcher_close(&scss);
     watcher_close(&pages);
+    watcher_close(&task_files);
+    build_tasks_stop(tasks);
     return ok;
 }
 
@@ -1282,6 +1332,7 @@ static void show_help(void)
          "  swatch [-o | --once] [ПРОЕКТ | -c ПУТЬ]\n"
          "  swatch {-s|-t|-x|-r|-l} [ПРОЕКТ | -c ПУТЬ]\n"
          "  swatch {--settings|--check-config} [ПРОЕКТ | -c ПУТЬ]\n"
+         "  swatch --task ИМЯ [ПРОЕКТ | -c ПУТЬ]\n"
          "  swatch --new-project\n"
          "  swatch {-i | --init} [--config ПУТЬ] ПРОЕКТ [КАТАЛОГ]\n"
          "  swatch {-v | --version}\n"
@@ -1336,7 +1387,8 @@ static enum tray_action wait_in_tray(struct tray *tray)
 }
 
 static bool interactive(json_object *config, char *root, const char *project,
-                        const char *config_path, const char *fallback, struct live_settings *live, bool *apply_settings)
+                        const char *config_path, const char *fallback, struct live_settings *live, bool *apply_settings,
+                        char *base, struct build_tasks *tasks)
 {
     json_object *option = member(config, "tray");
     g_autofree char *unit = project_unit(config_path);
@@ -1350,14 +1402,15 @@ static bool interactive(json_object *config, char *root, const char *project,
         printf("\n[%s] Проект: %s\n", timestamp, project);
     }
     g_autofree char *icons = bundled_path("icons");
+    g_autofree char *log_path = service ? history_path(unit) : NULL;
     struct tray *tray = (!option || json_object_get_boolean(option)) ?
-        tray_start(project, config_path, fallback, live->port, service ? unit : NULL, history.path, icons) : NULL;
+        tray_start(project, config_path, fallback, live->port, service ? unit : NULL, service ? log_path : history.path, icons) : NULL;
 
     enum tray_action action;
     bool ok;
     do {
         action = TRAY_NONE;
-        ok = watch(config, root, project, live, tray, &action);
+        ok = watch(config, root, project, live, tray, &action, base, tasks);
         if (action == TRAY_RESTART && ok && !stopped)
             puts("Перезапуск наблюдения.");
         if (action == TRAY_STOP && ok && !stopped) {
@@ -1392,7 +1445,7 @@ static int restart_current(const char *config, const char *fallback, const char 
 
 int main(int argc, char **argv)
 {
-    const char *alias = NULL, *config_arg = NULL, *project_dir = NULL;
+    const char *alias = NULL, *config_arg = NULL, *project_dir = NULL, *task_name = NULL;
     enum swatch_action action = FOREGROUND;
     bool once = false, positional = false;
     for (int i = 1; i < argc; i++) {
@@ -1424,6 +1477,12 @@ int main(int argc, char **argv)
                 if (config_arg || i + 1 == argc)
                     fail("Для --config укажи один путь. См. --help.");
                 config_arg = argv[++i];
+                break;
+            case OPT_TASK:
+                if (action != FOREGROUND || i + 1 == argc)
+                    fail("Для --task укажи имя задачи и одно действие.");
+                action = RUN_TASK;
+                task_name = argv[++i];
                 break;
             default:
                 if (option == OPT_UNKNOWN)
@@ -1537,11 +1596,21 @@ int main(int argc, char **argv)
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))
         fail("Папка watch не найдена или недоступна.");
+    g_autofree char *task_error = NULL;
+    struct build_tasks *tasks = build_tasks_read(config, resolved_base, absolute, &task_error);
+    if (!tasks)
+        fail(task_error);
     const char *display_name = string(config, "name");
     const char *project = display_name ?: (fallback ?: "Swatch");
     int result;
     bool apply_settings = false;
-    if (once) {
+    if (action == RUN_TASK) {
+        struct history history = {0};
+        g_autofree char *unit = project_unit(absolute);
+        history_start(&history, unit);
+        result = build_tasks_run(tasks, task_name, task_log, NULL, task_cancelled);
+        history_stop(&history);
+    } else if (once) {
         result = build(config, project, NULL, false) ? EXIT_SUCCESS : EXIT_FAILURE;
     } else {
         struct live_settings live = live_settings(config, resolved_base, project);
@@ -1551,11 +1620,12 @@ int main(int argc, char **argv)
             result = init_project(alias, directory, config);
         else if (action == FOREGROUND)
             result = interactive(config, root, project, absolute, fallback ?: "Swatch", &live,
-                                 &apply_settings) ? EXIT_SUCCESS : EXIT_FAILURE;
+                                 &apply_settings, resolved_base, tasks) ? EXIT_SUCCESS : EXIT_FAILURE;
         else
             result = background(action, absolute, project, alias, compiler);
         free_settings(&live);
     }
+    build_tasks_free(tasks);
     json_object_put(config);
     free(root);
     free(directory);

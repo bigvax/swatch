@@ -78,12 +78,17 @@ static bool mirror(struct history *history, int index)
     return false;
 }
 
+char *history_path(const char *unit)
+{
+    g_autofree char *filename = g_strdup_printf("%s.log", unit);
+    return g_build_filename(g_get_user_state_dir(), "swatch", filename, NULL);
+}
+
 void history_start(struct history *history, const char *unit)
 {
-    g_autofree char *directory = g_build_filename(g_get_user_state_dir(), "swatch", NULL);
+    history->path = history_path(unit);
+    g_autofree char *directory = g_path_get_dirname(history->path);
     if (g_mkdir_with_parents(directory, 0700) == 0) {
-        g_autofree char *filename = g_strdup_printf("%s.log", unit);
-        history->path = g_build_filename(directory, filename, NULL);
         int log = open(history->path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
         if (log >= 0) {
             struct stat info;

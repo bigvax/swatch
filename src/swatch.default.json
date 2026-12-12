@@ -13,6 +13,9 @@
 		"www/assets/scss/main.scss": "www/assets/css/main.css"
 	},
 
+	// Пользовательские команды сборки. См. раздел «Пользовательские задачи сборки» в README.
+	"tasks": {},
+
 	// expanded — читаемый CSS с отступами, compressed — компактный CSS.
 	"style": "expanded",
 

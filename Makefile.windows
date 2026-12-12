@@ -15,7 +15,7 @@ GLIB_FLAGS := -I$(WIN_PREFIX)/include/glib-2.0 -I$(WIN_PREFIX)/lib/glib-2.0/incl
 QT_LIBS := -L$(WIN_PREFIX)/lib -lQt6Svg -lQt6Widgets -lQt6Gui -lQt6Core
 JSON_LIB := $(WIN_PREFIX)/lib/libjson-c.a
 LAN_LIBS := -liphlpapi -lws2_32
-WATCHER_LIBS := -lQt6Network -lglib-2.0 -levent -lcurl $(LAN_LIBS) $(JSON_LIB)
+WATCHER_LIBS := -lQt6Network -lgio-2.0 -lgobject-2.0 -lglib-2.0 -levent -lcurl $(LAN_LIBS) $(JSON_LIB)
 
 .PHONY: all
 all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-settings.exe $(WIN_BUILD)/swatch-log.exe \
@@ -24,7 +24,7 @@ all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-se
 $(WIN_BUILD):
 	mkdir -p $@
 
-$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
+$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/build_tasks.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(GLIB_FLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -c $< -o $@
 
 $(WIN_BUILD)/css_format.o: src/css_format.c src/css_format.h | $(WIN_BUILD)
@@ -42,10 +42,13 @@ $(WIN_BUILD)/qrcodegen.o: src/vendor/qrcodegen/qrcodegen.c src/vendor/qrcodegen/
 $(WIN_BUILD)/lightning.o: src/lightning.c src/lightning.h src/lightningcss.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
-$(WIN_BUILD)/swatch.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
+$(WIN_BUILD)/build_tasks.o: src/build_tasks.c src/build_tasks.h Makefile.windows | $(WIN_BUILD)
+	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
+
+$(WIN_BUILD)/swatch.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_BUILD)/build_tasks.o $(WIN_LIGHTNING)
 	$(WIN_CXX) -s -o $@ $^ $(QT_LIBS) $(WATCHER_LIBS)
 
-$(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_LIGHTNING)
+$(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $(WIN_BUILD)/live.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/lightning.o $(WIN_BUILD)/build_tasks.o $(WIN_LIGHTNING)
 	$(WIN_CXX) -s -mwindows -o $@ $^ $(QT_LIBS) $(WATCHER_LIBS)
 
 $(WIN_BUILD)/%-icon.o: src/%.rc src/icons/%.ico Makefile.windows | $(WIN_BUILD)
