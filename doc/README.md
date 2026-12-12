@@ -1,8 +1,8 @@
-# Swatch 0.3.22
+# Swatch 0.3.23
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.22](https://github.com/bigvax/swatch/releases/tag/v0.3.22) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.23](https://github.com/bigvax/swatch/releases/tag/v0.3.23) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -10,8 +10,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.23/swatch-0.3.23-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.23/swatch-0.3.23-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -116,7 +116,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.22-1_amd64.deb
+sudo apt install ./swatch-site_0.3.23-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -291,7 +291,8 @@ systemd. При запуске в терминале Swatch сохраняет �
 
 ## Пользовательские задачи сборки
 
-Добавь именованные задачи в `swatch.json`. `command` содержит имя программы и
+На вкладке «Постобработка» нажми «Добавить задачу». [Пример настройки](help.md#задачи-сборки).
+Задачи хранятся в `swatch.json`. `command` содержит имя программы и
 её аргументы. Задачи выполняются из основной папки проекта (`projectRoot`).
 
 ```json
@@ -329,7 +330,9 @@ swatch --task check-templates --config /path/to/swatch.json
 
 ## Сборка JavaScript
 
-Добавь объект `javascript` в `swatch.json`.
+На вкладке «Постобработка» включи «Собирать JavaScript через esbuild».
+Укажи файлы, режим наблюдения, минификацию и карты исходников.
+[Пример настройки](help.md#javascript). Эти параметры хранятся в объекте `javascript` файла `swatch.json`.
 
 ```json
 {
