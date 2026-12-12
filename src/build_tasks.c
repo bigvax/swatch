@@ -17,16 +17,22 @@
 #define DEBOUNCE (200 * G_TIME_SPAN_MILLISECOND)
 #define LOG_LIMIT (128 * 1024)
 
+struct task_capture {
+    struct build_task *task;
+    GByteArray *bytes;
+    gboolean done, truncated;
+};
+
 struct build_task {
     struct build_tasks *owner;
     char *name, *lock_path;
     char **argv, **paths;
     GSubprocess *process;
-    GByteArray *output;
+    struct task_capture output[2];
     GCancellable *read_cancel;
     gint64 deadline;
     int lock, status;
-    gboolean stopping, output_done, exited, truncated;
+    gboolean stopping, exited;
 };
 
 struct build_tasks {
@@ -41,7 +47,8 @@ struct build_tasks {
 static void release_task(struct build_task *task)
 {
     g_clear_object(&task->process);
-    g_clear_pointer(&task->output, g_byte_array_unref);
+    for (guint i = 0; i < G_N_ELEMENTS(task->output); ++i)
+        g_clear_pointer(&task->output[i].bytes, g_byte_array_unref);
     g_clear_object(&task->read_cancel);
     if (task->lock >= 0) {
         g_close(task->lock, NULL);
@@ -231,25 +238,27 @@ static void log_message(const struct build_task *task, const char *prefix, const
     task->owner->log(line, task->owner->log_data);
 }
 
-static void log_output(const struct build_task *task, gboolean failed)
+static void log_output(const struct task_capture *capture, const char *prefix)
 {
-    if (task->truncated)
+    const struct build_task *task = capture->task;
+    if (capture->truncated)
         log_message(task, "Warning: ", "в журнале сохранён только конец вывода (128 КиБ).");
-    if (!task->output->len)
+    if (!capture->bytes->len)
         return;
-    g_autofree char *text = g_utf8_make_valid((const char *)task->output->data, task->output->len);
+    g_autofree char *text = g_utf8_make_valid((const char *)capture->bytes->data, capture->bytes->len);
     g_auto(GStrv) lines = g_strsplit_set(text, "\r\n", -1);
     for (char **line = lines; *line; ++line)
         if (**line)
-            log_message(task, failed ? "Error: " : "", *line);
+            log_message(task, prefix, *line);
 }
 
 static void complete_task(struct build_task *task)
 {
-    if (!task->exited || !task->output_done)
+    if (!task->exited || !task->output[0].done || !task->output[1].done)
         return;
     if (!task->stopping) {
-        log_output(task, task->status != 0);
+        log_output(&task->output[0], task->status ? "Error: " : "");
+        log_output(&task->output[1], task->status ? "Error: " : "Warning: ");
         g_autofree char *status = g_strdup_printf("код выхода %d.", task->status);
         log_message(task, task->status ? "Error: " : "Ok: ", status);
     }
@@ -258,23 +267,24 @@ static void complete_task(struct build_task *task)
 
 static void read_output(GObject *source, GAsyncResult *result, gpointer data)
 {
-    struct build_task *task = data;
+    struct task_capture *capture = data;
+    struct build_task *task = capture->task;
     GInputStream *stream = G_INPUT_STREAM(source);
     g_autoptr(GBytes) bytes = g_input_stream_read_bytes_finish(stream, result, NULL);
     gsize size = 0;
     const void *chunk = bytes ? g_bytes_get_data(bytes, &size) : NULL;
     if (!size) {
-        task->output_done = TRUE;
+        capture->done = TRUE;
         complete_task(task);
         return;
     }
-    if (task->output->len + size > LOG_LIMIT) {
-        g_byte_array_remove_range(task->output, 0, task->output->len + size - LOG_LIMIT);
-        task->truncated = TRUE;
+    if (capture->bytes->len + size > LOG_LIMIT) {
+        g_byte_array_remove_range(capture->bytes, 0, capture->bytes->len + size - LOG_LIMIT);
+        capture->truncated = TRUE;
     }
-    g_byte_array_append(task->output, chunk, size);
+    g_byte_array_append(capture->bytes, chunk, size);
     g_main_context_push_thread_default(task->owner->context);
-    g_input_stream_read_bytes_async(stream, 4096, G_PRIORITY_DEFAULT, task->read_cancel, read_output, task);
+    g_input_stream_read_bytes_async(stream, 4096, G_PRIORITY_DEFAULT, task->read_cancel, read_output, capture);
     g_main_context_pop_thread_default(task->owner->context);
 }
 
@@ -298,7 +308,7 @@ static enum lock_result start_task(struct build_task *task)
         return lock;
     }
     g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
-        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE);
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
     g_subprocess_launcher_set_cwd(launcher, task->owner->root);
     g_autoptr(GError) error = NULL;
     task->process = g_subprocess_launcher_spawnv(launcher, (const gchar *const *)task->argv, &error);
@@ -309,13 +319,20 @@ static enum lock_result start_task(struct build_task *task)
         return LOCK_ERROR;
     }
     log_message(task, "", "запуск.");
-    task->stopping = task->exited = task->output_done = task->truncated = FALSE;
-    task->output = g_byte_array_new();
+    task->stopping = task->exited = FALSE;
     task->read_cancel = g_cancellable_new();
     g_main_context_push_thread_default(task->owner->context);
     g_subprocess_wait_async(task->process, NULL, task_finished, task);
-    g_input_stream_read_bytes_async(g_subprocess_get_stdout_pipe(task->process), 4096,
-                                    G_PRIORITY_DEFAULT, task->read_cancel, read_output, task);
+    GInputStream *streams[] = {
+        g_subprocess_get_stdout_pipe(task->process),
+        g_subprocess_get_stderr_pipe(task->process),
+    };
+    for (guint i = 0; i < G_N_ELEMENTS(streams); ++i) {
+        struct task_capture *capture = &task->output[i];
+        *capture = (struct task_capture){ .task = task, .bytes = g_byte_array_new() };
+        g_input_stream_read_bytes_async(streams[i], 4096, G_PRIORITY_DEFAULT,
+                                        task->read_cancel, read_output, capture);
+    }
     g_main_context_pop_thread_default(task->owner->context);
     return LOCKED;
 }
