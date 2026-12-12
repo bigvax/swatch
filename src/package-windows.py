@@ -85,6 +85,10 @@ def main():
             source = args.build / name
             shutil.copy2(source, runtime / name)
             executables.append(source)
+        for name in ("gspawn-win64-helper.exe", "gspawn-win64-helper-console.exe"):
+            helper = args.qt / "bin" / name
+            shutil.copy2(helper, runtime / name)
+            executables.append(helper)
         dart = args.sass / "src"
         executables.append(dart / "dart.exe")
         node = args.node / "node.exe"
