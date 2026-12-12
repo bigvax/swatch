@@ -93,11 +93,13 @@ def main():
         executables.append(dart / "dart.exe")
         node = args.node / "node.exe"
         executables.append(node)
+        executables.append(args.autoprefixer / "node_modules" / "@esbuild" / "win32-x64" / "esbuild.exe")
         add_runtime(executables, args.qt, runtime, args.objdump, args.lightning)
         autoprefixer = runtime / "autoprefixer"
         shutil.copytree(args.autoprefixer / "node_modules", autoprefixer / "node_modules",
                         ignore=shutil.ignore_patterns(".bin", ".package-lock.json"))
         shutil.copy2(args.autoprefixer / "runner.cjs", autoprefixer)
+        shutil.copy2(args.autoprefixer / "javascript.cjs", autoprefixer)
         shutil.copy2(node, autoprefixer)
         (runtime / "dart-sass/src").mkdir(parents=True)
         for name in ("dart.exe", "sass.snapshot", "LICENSE"):

@@ -362,7 +362,7 @@ static const struct {
     [OPT_STOP] = {"-x", "--stop", NULL, "Остановить фоновый проект и закрыть трей.", STOP},
     [OPT_RESTART] = {"-r", "--restart", NULL, "Перезапустить фоновый проект или запустить остановленный.", RESTART},
     [OPT_LOGS] = {"-l", "--logs", NULL, "Показать последние 50 строк журнала фонового проекта.", LOGS},
-    [OPT_ONCE] = {"-o", "--once", NULL, "Собрать CSS один раз и завершить работу."},
+    [OPT_ONCE] = {"-o", "--once", NULL, "Собрать CSS и JavaScript один раз и завершить работу."},
     [OPT_CONFIG] = {"-c", "--config", "ПУТЬ", "Использовать конфиг по указанному пути."},
     [OPT_SETTINGS] = {NULL, "--settings", NULL, "Открыть форму настроек проекта.", SETTINGS},
     [OPT_NEW_PROJECT] = {NULL, "--new-project", NULL, "Открыть мастер создания проекта.", NEW_PROJECT},
@@ -716,6 +716,8 @@ static void notify_project(json_object *config, const char *project, const char 
 static bool build(json_object *config, const char *project, bool *warnings, bool changed)
 {
     bool success = true;
+    if (!json_object_object_length(member(config, "targets")))
+        return !stopped;
     puts("Сборка SCSS…");
     json_object_object_foreach(member(config, "targets"), input, value) {
         if (stopped)
@@ -745,6 +747,7 @@ static long long milliseconds(void)
 }
 
 struct live_settings {
+    const struct build_tasks *tasks;
     char *root, *proxy;
     char **ignored, **outputs;
     size_t ignored_count, output_count;
@@ -1048,7 +1051,8 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
             } else if (relevant && directory && (event->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) {
                 *refresh = *pending = true;
             } else if (relevant && !directory && changed &&
-                       (!live ? scss : !scss && tracked(live, path) && !(own_build && generated(live, path)))) {
+                       (!live ? scss : !scss && tracked(live, path) && !(own_build && generated(live, path)) &&
+                        !build_tasks_javascript_input(live->tasks, path))) {
                 g_hash_table_add(changes, g_steal_pointer(&path));
                 *pending = true;
             }
@@ -1100,7 +1104,8 @@ static bool watch(json_object *config, char *directory, const char *project, str
     struct watcher scss = {.fd = -1}, pages = {.fd = -1}, task_files = {.fd = -1};
     g_autoptr(GHashTable) scss_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
     g_autoptr(GHashTable) page_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
-    if (!watch_tree(&scss, directory, NULL, NULL)) {
+    const bool watches_scss = json_object_object_length(member(config, "targets")) != 0;
+    if (watches_scss && !watch_tree(&scss, directory, NULL, NULL)) {
         perror(directory);
         notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", true);
         watcher_close(&scss);
@@ -1124,8 +1129,10 @@ static bool watch(json_object *config, char *directory, const char *project, str
         watcher_close(&pages);
     }
     tray_update(tray, true, server != NULL);
-    printf("Слежу за SCSS в %s\n", directory);
-    bool reload_css = server && reload_after_build(live);
+    if (watches_scss)
+        printf("Слежу за SCSS в %s\n", directory);
+    build_tasks_schedule_javascript(tasks);
+    bool reload_css = watches_scss && server && reload_after_build(live);
     const char *php_log = string(config, "phpErrorLog");
     struct php_log_watch php_watch;
     php_log_watch_start(&php_watch, php_log);
@@ -1285,15 +1292,22 @@ static void validate(json_object *config)
                 fail("silenceDeprecations должен быть массивом строк.");
         }
     }
-    json_object *targets = member(config, "targets");
-    if (!json_object_is_type(targets, json_type_object) || json_object_object_length(targets) == 0)
-        fail("Укажи хотя бы одну пару .scss → .css в targets.");
+    const bool javascript = json_object_object_get_ex(config, "javascript", NULL);
+    json_object *targets = NULL;
+    if (!json_object_object_get_ex(config, "targets", &targets) && javascript) {
+        targets = json_object_new_object();
+        json_object_object_add(config, "targets", targets);
+    }
+    if (!json_object_is_type(targets, json_type_object) ||
+        (!json_object_object_length(targets) && !javascript))
+        fail("Укажи хотя бы одну пару .scss → .css в targets или настрой сборку javascript.");
     json_object_object_foreach(targets, input, output) {
         if (!extension(input, ".scss") || !json_object_is_type(output, json_type_string) ||
             !extension(json_object_get_string(output), ".css"))
             fail("В targets ожидаются пути .scss → .css.");
     }
-    if (!string(config, "watch") || !*string(config, "watch"))
+    if ((json_object_object_length(targets) || member(config, "watch")) &&
+        (!string(config, "watch") || !*string(config, "watch")))
         fail("Укажи папку SCSS в watch.");
 }
 
@@ -1359,7 +1373,7 @@ static void show_help(void)
          "Если пользовательского списка нет, Swatch читает список рядом с исполняемым файлом.\n"
          "Без имени проекта и без -c Swatch читает swatch.json из текущего каталога.\n"
          "При -i без КАТАЛОГА конфиг создаётся в текущем каталоге.\n"
-         "При обычном запуске Swatch собирает CSS и следит за изменениями файлов до Ctrl+C.\n"
+         "При обычном запуске Swatch собирает настроенные CSS и JavaScript и следит за изменениями файлов до Ctrl+C.\n"
          "Настройка liveReload в конфиге включает автообновление страницы в браузере.");
 }
 
@@ -1592,12 +1606,13 @@ int main(int argc, char **argv)
         if (once || action == FOREGROUND)
             puts("Autoprefixer включён.");
     }
-    char *root = realpath(string(config, "watch"), NULL);
+    char *root = realpath(string(config, "watch") ?: ".", NULL);
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))
         fail("Папка watch не найдена или недоступна.");
     g_autofree char *task_error = NULL;
-    struct build_tasks *tasks = build_tasks_read(config, resolved_base, absolute, &task_error);
+    g_autofree char *runtime = bundled_path("autoprefixer");
+    struct build_tasks *tasks = build_tasks_read(config, resolved_base, absolute, runtime, &task_error);
     if (!tasks)
         fail(task_error);
     const char *display_name = string(config, "name");
@@ -1611,9 +1626,19 @@ int main(int argc, char **argv)
         result = build_tasks_run(tasks, task_name, task_log, NULL, task_cancelled);
         history_stop(&history);
     } else if (once) {
-        result = build(config, project, NULL, false) ? EXIT_SUCCESS : EXIT_FAILURE;
+        bool ok = build(config, project, NULL, false);
+        int js = 0;
+        if (member(config, "javascript") && !stopped) {
+            struct history history = {0};
+            g_autofree char *unit = project_unit(absolute);
+            history_start(&history, unit);
+            js = build_tasks_run_javascript(tasks, task_log, NULL, task_cancelled);
+            history_stop(&history);
+        }
+        result = ok && !js ? EXIT_SUCCESS : EXIT_FAILURE;
     } else {
         struct live_settings live = live_settings(config, resolved_base, project);
+        live.tasks = tasks;
         if (action == CHECK_CONFIG)
             result = EXIT_SUCCESS;
         else if (action == INIT)

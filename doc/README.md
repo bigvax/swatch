@@ -1,15 +1,15 @@
-# Swatch 0.3.20
+# Swatch 0.3.21
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.20](https://github.com/bigvax/swatch/releases/tag/v0.3.20) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.21](https://github.com/bigvax/swatch/releases/tag/v0.3.21) · [История изменений](CHANGELOG.md)
 
 ## Windows x64
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-0.3.20-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.20/swatch-0.3.20-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -36,12 +36,12 @@ Swatch проверен на **MS Windows 11 26H2**.
 .\swatch.exe --once --config "C:\Мои проекты\Сайт\swatch.json"
 ```
 
-Dart Sass, Lightning CSS, Node.js и зависимости Autoprefixer входят в ZIP.
+Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 
 ## Linux x86-64
 
 В комплект входят `swatch` (ELF x86‑64),
-автономный Dart Sass, Lightning CSS, модули Autoprefixer, исходники и Makefile.
+автономный Dart Sass, Lightning CSS, Autoprefixer, esbuild, исходники и Makefile.
 Для запуска распакуй пакет целиком. Готовый бинарник и его файлы
 находятся в `build/`. Сборка рассчитана на Linux x86‑64 с glibc 2.39
 или новее.
@@ -114,7 +114,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.20-1_amd64.deb
+sudo apt install ./swatch-site_0.3.21-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -324,6 +324,43 @@ swatch --task check-templates --config /path/to/swatch.json
 Вывод команды и код завершения доступны в журнале проекта. Swatch сохраняет
 последние 128 КиБ каждого потока (stdout и stderr). При ручном запуске Swatch
 также возвращает код завершения команды в терминал.
+
+## Сборка JavaScript
+
+Добавь объект `javascript` в `swatch.json`.
+
+```json
+{
+  "javascript": {
+    "entry": "assets/js/main.js",
+    "output": "www/js/main.js",
+    "watch": ["assets/js"],
+    "minify": true,
+    "sourceMap": true
+  }
+}
+```
+
+`entry` и `output` — разные пути к файлам `.js`, `.mjs` или `.cjs` относительно
+`projectRoot`. esbuild собирает точку входа и её импорты в один браузерный
+бандл. Подключай `output` на странице. Стили собираются отдельно через SCSS.
+
+`minify` по умолчанию выключен. `sourceMap` по умолчанию включён и сохраняет
+карту рядом с бандлом, например `main.js.map`.
+
+Swatch собирает JavaScript при старте, а затем после изменения исходников.
+По умолчанию отслеживается папка точки входа. Если импорты лежат в других
+папках, укажи их вместе с остальными исходниками в `javascript.watch`.
+В список можно включать папки и отдельные файлы. При непустом списке Swatch
+всегда отслеживает и саму точку входа. Пустой список `[]` отключает сборку
+по изменениям. Бандл и его карта не запускают повторную сборку.
+
+`swatch --task javascript` запускает только сборку JavaScript. `swatch --once`
+собирает настроенные CSS и JavaScript. Для проекта без SCSS можно опустить
+верхнеуровневые поля `watch` и `targets`. Ошибки видны в журнале проекта.
+При ошибке компиляции остаётся предыдущий бандл. Для Live Reload укажи папку
+с готовым бандлом в `liveReload.watch` и добавь его расширение в
+`liveReload.extensions`.
 
 ## Live Reload
 

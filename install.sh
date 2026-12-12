@@ -132,7 +132,7 @@ package_file() {
         install.sh) source_file="$package/$1"; mode=755 ;;
         install-common.sh) source_file="$package/src/$1" ;;
         LICENSE|doc/*) source_file="$package/$1" ;;
-        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node)
+        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node|autoprefixer/node_modules/@esbuild/*/bin/esbuild)
             source_file="$package/build/$1"; mode=755 ;;
         *) source_file="$package/build/$1" ;;
     esac

@@ -26,6 +26,7 @@ struct task_capture {
 struct build_task {
     struct build_tasks *owner;
     char *name, *lock_path;
+    char *js_entry, *js_output, *js_map;
     char **argv, **paths;
     GSubprocess *process;
     struct task_capture output[2];
@@ -42,6 +43,7 @@ struct build_tasks {
     task_log_fn log;
     void *log_data;
     gboolean watches_files;
+    struct build_task *javascript;
 };
 
 static void release_task(struct build_task *task)
@@ -62,6 +64,9 @@ static void free_task(gpointer data)
     release_task(task);
     g_free(task->name);
     g_free(task->lock_path);
+    g_free(task->js_entry);
+    g_free(task->js_output);
+    g_free(task->js_map);
     g_strfreev(task->argv);
     g_strfreev(task->paths);
     g_free(task);
@@ -115,20 +120,109 @@ static char **read_list(json_object *array, const char *root)
     return g_steal_pointer(&values);
 }
 
+static struct build_task *new_task(struct build_tasks *tasks, const char *name)
+{
+    struct build_task *task = g_new0(struct build_task, 1);
+    task->owner = tasks;
+    task->name = g_strdup(name);
+    task->lock = -1;
+    g_ptr_array_add(tasks->entries, task);
+    return task;
+}
+
+static gboolean relative_path(const char *path)
+{
+    return *path && !g_path_is_absolute(path) && !strpbrk(path, "\\:*?\r\n");
+}
+
+static gboolean js_extension(const char *path)
+{
+    const char *extension = strrchr(path, '.');
+    return extension && (!g_ascii_strcasecmp(extension, ".js") ||
+                         !g_ascii_strcasecmp(extension, ".mjs") ||
+                         !g_ascii_strcasecmp(extension, ".cjs"));
+}
+
+static gboolean read_javascript(struct build_tasks *tasks, json_object *options,
+                                const char *runtime, char **error)
+{
+    if (!json_object_is_type(options, json_type_object)) {
+        *error = g_strdup("javascript должен быть объектом с настройками сборки.");
+        return FALSE;
+    }
+    json_object *entry_value = json_object_object_get(options, "entry");
+    json_object *output_value = json_object_object_get(options, "output");
+    const char *entry = readable_string(entry_value) ? json_object_get_string(entry_value) : "";
+    const char *output = readable_string(output_value) ? json_object_get_string(output_value) : "";
+    g_autofree char *base = comparison_path(tasks->root, NULL);
+    g_autofree char *input = comparison_path(entry, tasks->root);
+    g_autofree char *bundle = comparison_path(output, tasks->root);
+    if (!relative_path(entry) || !relative_path(output) || !js_extension(entry) ||
+        !js_extension(output) || !under(input, base) || !under(bundle, base) || !strcmp(input, bundle)) {
+        *error = g_strdup("javascript.entry и javascript.output должны указывать на разные файлы .js, .mjs или .cjs внутри проекта.");
+        return FALSE;
+    }
+    const char *flags[] = {"minify", "sourceMap"};
+    for (guint i = 0; i < G_N_ELEMENTS(flags); ++i) {
+        json_object *value = NULL;
+        if (json_object_object_get_ex(options, flags[i], &value) && !json_object_is_type(value, json_type_boolean)) {
+            *error = g_strdup_printf("javascript.%s должен быть true или false.", flags[i]);
+            return FALSE;
+        }
+    }
+    struct build_task *task = tasks->javascript = new_task(tasks, "javascript");
+    task->js_entry = g_steal_pointer(&input);
+    task->js_output = g_steal_pointer(&bundle);
+    task->js_map = g_strconcat(task->js_output, ".map", NULL);
+    json_object *watch = NULL;
+    if (json_object_object_get_ex(options, "watch", &watch)) {
+        if (!json_object_is_type(watch, json_type_array) ||
+            (json_object_array_length(watch) && !(task->paths = read_list(watch, tasks->root)))) {
+            *error = g_strdup("javascript.watch должен быть списком относительных путей внутри проекта.");
+            return FALSE;
+        }
+    } else {
+        task->paths = g_new0(char *, 2);
+        task->paths[0] = g_path_get_dirname(task->js_entry);
+    }
+    tasks->watches_files |= task->paths != NULL;
+    task->argv = g_new0(char *, 7);
+#ifdef G_OS_WIN32
+    task->argv[0] = g_build_filename(runtime, "node.exe", NULL);
+#else
+    task->argv[0] = g_build_filename(runtime, "node", NULL);
+    if (!g_file_test(task->argv[0], G_FILE_TEST_IS_EXECUTABLE)) {
+        g_free(task->argv[0]);
+        task->argv[0] = g_strdup("node");
+    }
+#endif
+    task->argv[1] = g_build_filename(runtime, "javascript.cjs", NULL);
+    task->argv[2] = g_strdup(entry);
+    task->argv[3] = g_strdup(output);
+    task->argv[4] = g_strdup(json_object_get_boolean(json_object_object_get(options, "minify")) ? "1" : "0");
+    json_object *map = NULL;
+    const gboolean source_map = !json_object_object_get_ex(options, "sourceMap", &map) || json_object_get_boolean(map);
+    task->argv[5] = g_strdup(source_map ? "1" : "0");
+    return TRUE;
+}
+
 struct build_tasks *build_tasks_read(json_object *config, const char *root,
-                                     const char *config_path, char **error)
+                                     const char *config_path, const char *runtime, char **error)
 {
     struct build_tasks *tasks = g_new0(struct build_tasks, 1);
     tasks->entries = g_ptr_array_new_with_free_func(free_task);
     tasks->context = g_main_context_new();
     tasks->root = g_strdup(root);
-    json_object *entries = NULL;
+    g_autofree char *config_key = NULL;
+    json_object *javascript = NULL, *entries = NULL;
+    if (json_object_object_get_ex(config, "javascript", &javascript) &&
+        !read_javascript(tasks, javascript, runtime, error))
+        goto invalid;
     if (!json_object_object_get_ex(config, "tasks", &entries))
-        return tasks;
+        goto locks;
     if (!json_object_is_type(entries, json_type_object)) {
         *error = g_strdup("tasks должен быть объектом с именованными задачами.");
-        build_tasks_free(tasks);
-        return NULL;
+        goto invalid;
     }
     json_object_object_foreach(entries, name, options) {
         if (!*name || !g_utf8_validate(name, -1, NULL) || strpbrk(name, "\r\n\t") ||
@@ -136,11 +230,11 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
             *error = g_strdup("У каждой задачи в tasks должны быть имя и объект настроек.");
             break;
         }
-        struct build_task *task = g_new0(struct build_task, 1);
-        task->owner = tasks;
-        task->name = g_strdup(name);
-        task->lock = -1;
-        g_ptr_array_add(tasks->entries, task);
+        if (tasks->javascript && !strcmp(name, "javascript")) {
+            *error = g_strdup("Имя задачи tasks.javascript используется встроенной сборкой JavaScript.");
+            break;
+        }
+        struct build_task *task = new_task(tasks, name);
         task->argv = read_list(json_object_object_get(options, "command"), NULL);
         if (!task->argv) {
             *error = g_strdup_printf("tasks.%s.command должен быть массивом из программы и её аргументов.", name);
@@ -158,12 +252,11 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
             tasks->watches_files = TRUE;
         }
     }
-    if (*error) {
-        build_tasks_free(tasks);
-        return NULL;
-    }
+    if (*error)
+        goto invalid;
 
-    g_autofree char *config_key = comparison_path(config_path, NULL);
+locks:
+    config_key = comparison_path(config_path, NULL);
     for (guint i = 0; i < tasks->entries->len; ++i) {
         struct build_task *task = g_ptr_array_index(tasks->entries, i);
         g_autofree char *key = g_strconcat(config_key, "\n", task->name, NULL);
@@ -171,14 +264,44 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
         task->lock_path = g_build_filename(g_get_user_state_dir(), "swatch", "tasks", hash, NULL);
     }
     return tasks;
+
+invalid:
+    build_tasks_free(tasks);
+    return NULL;
 }
 
 static gboolean matches(const struct build_task *task, const char *path, gboolean directory)
 {
+    if (task->js_output && !directory &&
+        (!strcmp(path, task->js_output) || !strcmp(path, task->js_map)))
+        return FALSE;
+    if (task->js_entry && task->paths &&
+        (!strcmp(path, task->js_entry) || (directory && under(task->js_entry, path))))
+        return TRUE;
     for (char **watched = task->paths; watched && *watched; ++watched)
         if (under(path, *watched) || (directory && under(*watched, path)))
             return TRUE;
     return FALSE;
+}
+
+gboolean build_tasks_javascript_input(const struct build_tasks *tasks, const char *path)
+{
+    if (!tasks || !tasks->javascript || !js_extension(path))
+        return FALSE;
+    g_autofree char *canonical = comparison_path(path, tasks->root);
+    return matches(tasks->javascript, canonical, FALSE);
+}
+
+void build_tasks_schedule_javascript(struct build_tasks *tasks)
+{
+    if (tasks->javascript)
+        tasks->javascript->deadline = g_get_monotonic_time();
+}
+
+int build_tasks_run_javascript(struct build_tasks *tasks, task_log_fn log, void *data,
+                               task_cancel_fn cancelled)
+{
+    return tasks->javascript ? build_tasks_run(tasks, "javascript", log, data, cancelled) : 0;
 }
 
 gboolean build_tasks_watch(const struct build_tasks *tasks, const char *path, gboolean directory)

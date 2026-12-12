@@ -86,6 +86,7 @@ struct Project {
     QStringList warnings;
     QList<Target> targets;
     LiveSettings live;
+    bool javascript = false;
     std::unique_ptr<build_tasks, decltype(&build_tasks_free)> tasks{nullptr, build_tasks_free};
 };
 
@@ -240,17 +241,23 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         return false;
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
-    const QString watch = stringValue(field("watch"));
-    data.watch = QFileInfo(absolutePath(data.directory, watch)).canonicalFilePath();
-    if (watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
-        error = "Папка SCSS из поля watch не найдена.";
+    data.javascript = json_object_object_get_ex(config.get(), "javascript", nullptr);
+    auto *entries = field("targets");
+    const Json empty(json_object_new_object(), json_object_put);
+    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && data.javascript)
+        entries = empty.get();
+    if (!json_object_is_type(entries, json_type_object) ||
+        (!json_object_object_length(entries) && !data.javascript)) {
+        error = "Укажи хотя бы одну пару .scss → .css или настрой сборку javascript.";
         return false;
     }
-
-    auto *entries = field("targets");
-    if (!json_object_is_type(entries, json_type_object) || !json_object_object_length(entries)) {
-        error = "Укажи хотя бы одну пару .scss → .css.";
-        return false;
+    if (json_object_object_length(entries) || field("watch")) {
+        const QString watch = stringValue(field("watch"));
+        data.watch = QFileInfo(absolutePath(data.directory, watch)).canonicalFilePath();
+        if (watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
+            error = "Папка SCSS из поля watch не найдена.";
+            return false;
+        }
     }
     QSet<QString> outputs;
     json_object_object_foreach(entries, input, output) {
@@ -344,8 +351,9 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     if (checkRuntime && !readLiveSettings(field("liveReload"), data, error))
         return false;
     char *taskError = nullptr;
+    const QByteArray runtime = (QCoreApplication::applicationDirPath() + "/autoprefixer").toUtf8();
     data.tasks.reset(build_tasks_read(config.get(), data.directory.toUtf8().constData(),
-                                       data.config.toUtf8().constData(), &taskError));
+                                     data.config.toUtf8().constData(), runtime.constData(), &taskError));
     const std::unique_ptr<char, decltype(&g_free)> diagnostic(taskError, g_free);
     if (!data.tasks) {
         error = QString::fromUtf8(diagnostic.get());
@@ -1013,14 +1021,17 @@ private:
             watchedFiles.insert(path);
             snapshot.insert(path, {entry.size(), entry.lastModified()});
         };
-        scanTree(project.watch, nullptr, directories, [&](const QFileInfo &entry) {
-            if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
-                add(scss, entry);
-        });
+        if (!project.targets.isEmpty()) {
+            scanTree(project.watch, nullptr, directories, [&](const QFileInfo &entry) {
+                if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
+                    add(scss, entry);
+            });
+        }
         if (preview) {
             scanTree(project.live.root, &project.live, directories, [&](const QFileInfo &entry) {
                 const QString suffix = entry.suffix().toLower();
-                if (suffix != "scss" && project.live.extensions.contains(suffix)) {
+                if (suffix != "scss" && project.live.extensions.contains(suffix) &&
+                    !build_tasks_javascript_input(project.tasks.get(), entry.absoluteFilePath().toUtf8().constData())) {
                     const bool generated = project.live.outputs.contains(entry.absoluteFilePath().toCaseFolded());
                     add(generated ? outputs : pages, entry);
                 }
@@ -1061,7 +1072,7 @@ private:
 
     void build()
     {
-        if (!running)
+        if (!running || project.targets.isEmpty())
             return;
         if (worker.state() != QProcess::NotRunning) {
             pending = true;
@@ -1074,7 +1085,7 @@ private:
         buildDiagnostics.clear();
         buildChanges.swap(scssChanges);
         log("Сборка SCSS…");
-        worker.start(applicationFile("swatch"), {"--once", "--config", project.config});
+        worker.start(applicationFile("swatch"), {"--once", "--scss-only", "--config", project.config});
     }
 
     void updateTray()
@@ -1112,6 +1123,9 @@ private:
         startPreview();
         updateTray();
         checkChanges(false, true);
+        build_tasks_schedule_javascript(project.tasks.get());
+        if (build_tasks_pending(project.tasks.get()))
+            taskTimer.start();
         build();
     }
 
@@ -1196,7 +1210,7 @@ int main(int argc, char **argv)
         {{"i","init"}, "Создать проект."},
         {"use-existing", "Добавить проект с существующим swatch.json. Используется с --init."},
         {"replace-config", "Заменить swatch.json с резервной копией. Используется с --init --config.", "sha256"},
-        {{"o","once"}, "Собрать CSS один раз."},
+        {{"o","once"}, "Собрать CSS и JavaScript один раз."},
         {"task", "Запустить пользовательскую задачу сборки.", "имя"},
         {"check-config", "Проверить настройки."},
         {"project-dir", "Каталог проекта для проверки временного файла настроек.", "directory"},
@@ -1209,7 +1223,14 @@ int main(int argc, char **argv)
         {"restart-running", "Перезапустить работающий проект."},
         {{"l","logs"}, "Показать журнал проекта."},
     });
+    QCommandLineOption scssOnly("scss-only");
+    scssOnly.setFlags(QCommandLineOption::HiddenFromHelp);
+    cli.addOption(scssOnly);
     cli.process(*app);
+    if (cli.isSet(scssOnly) && !cli.isSet("once")) {
+        out("Параметр --scss-only используется вместе с --once.", stderr);
+        return 1;
+    }
 
     QString alias = cli.positionalArguments().value(0);
     const QString explicitConfig = cli.value("config");
@@ -1299,18 +1320,24 @@ int main(int argc, char **argv)
     }
     if (cli.isSet("check-config"))
         return 0;
-    if (cli.isSet("once"))
-        return buildProject(project);
-    if (runTask) {
+    const bool once = cli.isSet("once");
+    const int css = once && !project.targets.isEmpty() ? buildProject(project) : 0;
+    if (once && (cli.isSet(scssOnly) || !project.javascript))
+        return css;
+    if (once || runTask) {
         QString logPath = statePath(key + ".log");
         if (!QDir().mkpath(QFileInfo(logPath).absolutePath())) {
             out("Не удалось открыть журнал проекта.", stderr);
             return 1;
         }
-        return build_tasks_run(project.tasks.get(), cli.value("task").toUtf8().constData(),
-            [](const char *message, void *data) {
-                writeProjectLog(*static_cast<const QString *>(data), QString::fromUtf8(message));
-            }, &logPath, nullptr);
+        const auto writeTaskLog = [](const char *message, void *data) {
+            writeProjectLog(*static_cast<const QString *>(data), QString::fromUtf8(message));
+        };
+        if (runTask)
+            return build_tasks_run(project.tasks.get(), cli.value("task").toUtf8().constData(),
+                                   writeTaskLog, &logPath, nullptr);
+        const int js = build_tasks_run_javascript(project.tasks.get(), writeTaskLog, &logPath, nullptr);
+        return css || js ? 1 : 0;
     }
 
     QFileInfo state(statePath(key + ".lock"));

@@ -27,7 +27,7 @@ for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
         install-common.sh|install.sh) ;;
         LICENSE|doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
-        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node)
+        swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node|autoprefixer/node_modules/@esbuild/*/bin/esbuild)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;
         *) install -D -m 0644 "build/$path" "$runtime/$path" ;;
     esac

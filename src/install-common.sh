@@ -5,7 +5,7 @@ swatch_files=(
     swatch swatch-log swatch-settings projects.json swatch.default.json
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
-    autoprefixer/runner.cjs
+    autoprefixer/runner.cjs autoprefixer/javascript.cjs
     icons/icon.{svg,png} icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.png
     icons/breeze/{16,22}/{application-exit,code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,external-link-symbolic,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,help-about,link,list-add,media-playback-playing,media-playback-stopped,paint-none,view-filter,view-list-text,view-refresh,window-close}.svg
     icons/breeze/22/{data-error,data-information,data-success}.svg
