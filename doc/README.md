@@ -1,15 +1,17 @@
-# Swatch 0.3.21
+# Swatch 0.3.22
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Релиз v0.3.21](https://github.com/bigvax/swatch/releases/tag/v0.3.21) · [История изменений](CHANGELOG.md)
+[Релиз v0.3.22](https://github.com/bigvax/swatch/releases/tag/v0.3.22) · [История изменений](CHANGELOG.md)
+
+[Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
 ## Windows x64
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.21/swatch-0.3.21-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.22/swatch-0.3.22-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -21,7 +23,7 @@ Swatch проверен на **MS Windows 11 26H2**.
 Список проектов (`projects.json`) и журналы лежат в `%LOCALAPPDATA%\Swatch`.
 Настройки отдельного проекта хранятся в его `swatch.json`. Эти файлы
 сохраняются при удалении Swatch через Windows. Основную папку проекта и
-описание можно задать на вкладке «Сборка SCSS».
+описание можно задать на вкладке «Основные настройки».
 
 Для Live Reload запусти сайт на локальном или доступном из Windows сервере.
 В настройках проекта укажи исходный адрес сайта, проверь локальный порт
@@ -114,7 +116,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.21-1_amd64.deb
+sudo apt install ./swatch-site_0.3.22-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -212,7 +214,7 @@ Swatch использует StatusNotifierItem в KDE Plasma, Xfce, GNOME с
 заново собирает CSS.
 
 Пункт «Настройки» открывает окно параметров проекта. Кнопка «Справка»
-и клавиша F1 показывают подсказку к текущей вкладке. Пункт «О программе»
+и клавиша F1 открывают соответствующий раздел встроенной справки. Пункт «О программе»
 в трее открывает сведения о Swatch и ссылку на руководство. На кнопках и вкладках
 используются значки Breeze со светлым и тёмным вариантами. Из терминала его можно
 открыть командой `swatch --settings demo` или
@@ -410,7 +412,7 @@ Swatch собирает JavaScript при старте, а затем после
 
 `watch` и пути в `ignore` отсчитываются от основной папки проекта.
 `.git` и `node_modules` исключаются автоматически.
-`"liveReload": false` отключает прокси. `--once` выполняет только сборку CSS.
+`"liveReload": false` отключает прокси. `--once` выполняет сборку CSS и JavaScript.
 
 ## Постобработка CSS
 
