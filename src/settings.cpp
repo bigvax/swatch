@@ -703,7 +703,7 @@ public:
         general->addRow("Имя проекта", name);
         projectRoot = directoryField(general, "Основная папка проекта",
             stringValue(member(config, "projectRoot"), QDir::toNativeSeparators(QFileInfo(path).absolutePath())), true);
-        projectRoot->setToolTip("Папка, от которой отсчитываются относительные пути SCSS, CSS и Live Reload.");
+        projectRoot->setToolTip("Папка, от которой отсчитываются пути SCSS, CSS, JavaScript, задач сборки и Live Reload.");
         description = new QLineEdit(stringValue(member(config, "description")));
         general->addRow("Описание проекта", description);
         watch = directoryField(build, "Папка SCSS", stringValue(member(config, "watch")));
@@ -863,7 +863,9 @@ public:
             }
         });
         warnings = listField(advanced, "Скрывать предупреждения Sass", listText(member(config, "silenceDeprecations")));
-        auto *postprocess = page(tabs, "Постобработка", "view-filter");
+        auto *postPage = new SettingsPage(true);
+        tabs->addTab(postPage, breezeIcon("view-filter"), "Постобработка");
+        auto *postprocess = postPage->addSection("CSS", 0);
         auto *lightningValue = member(config, "lightningCss");
         auto *autoprefixerValue = member(config, "autoprefixer");
         processor = new QComboBox;
@@ -905,6 +907,10 @@ public:
         };
         connect(processor, &QComboBox::currentIndexChanged, this, showProcessorOptions);
         showProcessorOptions();
+        browsers->setMaximumHeight(60);
+        autoBrowsers->setMaximumHeight(60);
+        addJavaScript(postPage->addSection("JavaScript", 0), member(config, "javascript"));
+        addTasks(postPage->addSection("Задачи сборки", 1), member(config, "tasks"));
 
         auto *hint = new QLabel(creating ? "После создания проект появится в списке Swatch."
                                         : "Swatch прочитает сохранённые параметры при следующем запуске.");
@@ -1000,6 +1006,183 @@ private:
         return field;
     }
 
+    void addJavaScript(QFormLayout *form, json_object *js)
+    {
+        jsEnabled = checkbox(form, "Собирать JavaScript через esbuild", js != nullptr);
+        jsEnabled->setToolTip("При отключении раздел javascript удаляется из swatch.json после сохранения.");
+        const auto fileRow = [this, form, js](const QString &label, bool output) {
+            auto *row = new QHBoxLayout;
+            auto *field = new QLineEdit(stringValue(member(js, output ? "output" : "entry")));
+            field->setPlaceholderText(output ? "www/assets/js/bundle.js" : "assets/js/main.js");
+            auto *browse = new QPushButton(breezeIcon("document-open"), "Обзор…");
+            row->addWidget(field);
+            row->addWidget(browse);
+            form->addRow(label, row);
+            connect(browse, &QPushButton::clicked, this, [this, output, field, label] {
+                const auto root = projectDirectory();
+                const auto start = root.absoluteFilePath(field->text());
+                const QString filter = "JavaScript (*.js *.mjs *.cjs)";
+                const auto file = output
+                    ? QFileDialog::getSaveFileName(this, label, start, filter, nullptr, QFileDialog::DontConfirmOverwrite)
+                    : QFileDialog::getOpenFileName(this, label, start, filter);
+                if (!file.isEmpty())
+                    field->setText(root.relativeFilePath(file));
+            });
+            return field;
+        };
+        jsEntry = fileRow("Входной файл", false);
+        jsOutput = fileRow("Выходной файл", true);
+        jsMode = new QComboBox;
+        jsMode->addItems({"Папка входного файла", "Указанные пути", "Не отслеживать изменения"});
+        auto *paths = member(js, "watch");
+        if (json_object_is_type(paths, json_type_array))
+            jsMode->setCurrentIndex(json_object_array_length(paths) ? 1 : 2);
+        form->addRow("Отслеживать", jsMode);
+        jsPaths = listField(form, "Отслеживаемые пути", listText(paths));
+        jsPaths->setMaximumHeight(68);
+        auto *flags = new QHBoxLayout;
+        jsMinify = new QCheckBox("Минификация");
+        jsMinify->setChecked(json_object_get_boolean(member(js, "minify")));
+        jsMap = new QCheckBox("Карты исходников (source maps)");
+        jsMap->setChecked(!member(js, "sourceMap") || json_object_get_boolean(member(js, "sourceMap")));
+        flags->addWidget(jsMinify);
+        flags->addWidget(jsMap);
+        flags->addStretch();
+        form->addRow("", flags);
+        const auto updateFields = [this, form] {
+            const bool enabled = jsEnabled->isChecked();
+            for (int row = 1; row < form->rowCount(); ++row)
+                form->setRowVisible(row, enabled);
+            form->setRowVisible(jsPaths, enabled && jsMode->currentIndex() == 1);
+        };
+        connect(jsEnabled, &QCheckBox::toggled, this, updateFields);
+        connect(jsMode, &QComboBox::currentIndexChanged, this, updateFields);
+        updateFields();
+    }
+
+    void setTask(int row, const QString &title, json_object *options)
+    {
+        if (row == tasks->rowCount())
+            tasks->insertRow(row);
+        auto *item = new QTableWidgetItem(title);
+        constexpr int format = JSON_C_TO_STRING_PLAIN | JSON_C_TO_STRING_NOSLASHESCAPE;
+        item->setData(Qt::UserRole, QByteArray(json_object_to_json_string_ext(options, format)));
+        tasks->setItem(row, 0, item);
+        const QString command = QString::fromUtf8(json_object_to_json_string_ext(member(options, "command"), format));
+        const QString paths = listText(member(options, "watch"));
+        tasks->setItem(row, 1, new QTableWidgetItem(command));
+        tasks->setItem(row, 2, new QTableWidgetItem(paths.isEmpty() ? "Вручную" : paths));
+        for (int column = 0; column < 3; ++column)
+            tasks->item(row, column)->setToolTip(tasks->item(row, column)->text());
+        tasks->resizeRowToContents(row);
+    }
+
+    void editTask(int row)
+    {
+        const bool adding = row < 0;
+        auto *item = adding ? nullptr : tasks->item(row, 0);
+        auto options = parseConfig(adding ? QByteArray("{}") : item->data(Qt::UserRole).toByteArray());
+        if (!json_object_is_type(options.get(), json_type_object))
+            options.reset(json_object_new_object());
+        QDialog editor(this);
+        editor.setWindowTitle(adding ? "Добавить задачу" : "Изменить задачу");
+        editor.resize(620, 310);
+        auto *form = new QFormLayout(&editor);
+        auto *title = new QLineEdit(adding ? QString() : item->text());
+        title->setPlaceholderText("Проверка PHP");
+        form->addRow("Имя задачи", title);
+        auto *command = new QPlainTextEdit;
+        command->setPlaceholderText(R"(["php", "-l", "www/index.php"])");
+        if (!adding)
+            command->setPlainText(tasks->item(row, 1)->text());
+        form->addRow("Программа и аргументы", command);
+        form->addRow(new QLabel("Укажи JSON-массив. Например, [\"php\", \"-l\", \"www/index.php\"]."));
+        auto *paths = listField(form, "Отслеживаемые пути", listText(member(options.get(), "watch")));
+        paths->setPlaceholderText("Один путь на строку. Оставь пустым для ручного запуска.");
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText(adding ? "Добавить" : "Применить");
+        buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+        form->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &editor, [&] {
+            const QString key = title->text();
+            if (key.trimmed().isEmpty() || (key == "javascript" && jsEnabled->isChecked())) {
+                QMessageBox::warning(&editor, "Задача сборки", "Укажи имя задачи. Имя javascript занято при включённой сборке JS.");
+                return;
+            }
+            for (int i = 0; i < tasks->rowCount(); ++i) {
+                if (i != row && tasks->item(i, 0)->text() == key) {
+                    QMessageBox::warning(&editor, "Задача сборки", "Задача с таким именем уже есть.");
+                    return;
+                }
+            }
+            auto args = parseConfig(command->toPlainText().toUtf8());
+            bool valid = json_object_is_type(args.get(), json_type_array) &&
+                         json_object_array_length(args.get()) &&
+                         !stringValue(json_object_array_get_idx(args.get(), 0)).trimmed().isEmpty();
+            for (size_t i = 0; valid && i < json_object_array_length(args.get()); ++i)
+                valid = json_object_is_type(json_object_array_get_idx(args.get(), i), json_type_string);
+            if (!valid) {
+                QMessageBox::warning(&editor, "Задача сборки", "Введи массив строк с именем программы и аргументами.");
+                return;
+            }
+            json_object_object_add(options.get(), "command", args.release());
+            if (paths->toPlainText() != listText(member(options.get(), "watch"))) {
+                Json watchList(jsonList(paths), json_object_put);
+                if (json_object_array_length(watchList.get()))
+                    json_object_object_add(options.get(), "watch", watchList.release());
+                else
+                    json_object_object_del(options.get(), "watch");
+            }
+            const int index = adding ? tasks->rowCount() : row;
+            setTask(index, key, options.get());
+            tasks->selectRow(index);
+            editor.accept();
+        });
+        editor.exec();
+    }
+
+    void addTasks(QFormLayout *form, json_object *entries)
+    {
+        tasks = new QTableWidget(0, 3);
+        tasks->setHorizontalHeaderLabels({"Имя задачи", "Программа и аргументы", "Отслеживаемые пути"});
+        tasks->setSelectionBehavior(QAbstractItemView::SelectRows);
+        tasks->setSelectionMode(QAbstractItemView::SingleSelection);
+        tasks->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        tasks->verticalHeader()->hide();
+        tasks->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        tasks->setColumnWidth(0, 175);
+        tasks->setColumnWidth(2, 210);
+        tasks->setMinimumHeight(115);
+        if (json_object_is_type(entries, json_type_object)) {
+            json_object_object_foreach(entries, key, value) {
+                setTask(tasks->rowCount(), QString::fromUtf8(key), value);
+            }
+        }
+        form->addRow(tasks);
+        form->addRow(new QLabel("Вывод команд доступен в журнале проекта."));
+        auto *actions = new QHBoxLayout;
+        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить задачу");
+        auto *edit = new QPushButton(breezeIcon("document-properties"), "Изменить");
+        auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить задачу");
+        actions->addWidget(add);
+        actions->addWidget(edit);
+        actions->addWidget(remove);
+        actions->addStretch();
+        form->addRow(actions);
+        const auto update = [this, edit, remove] {
+            const bool selected = !tasks->selectedItems().isEmpty();
+            edit->setEnabled(selected);
+            remove->setEnabled(selected);
+        };
+        connect(tasks, &QTableWidget::itemSelectionChanged, this, update);
+        connect(tasks, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { editTask(row); });
+        connect(add, &QPushButton::clicked, this, [this] { editTask(-1); });
+        connect(edit, &QPushButton::clicked, this, [this] { editTask(tasks->currentRow()); });
+        connect(remove, &QPushButton::clicked, this, [this] { tasks->removeRow(tasks->currentRow()); });
+        update();
+    }
+
     void addTarget(const QString &input, const QString &output)
     {
         const int row = targets->rowCount();
@@ -1054,6 +1237,26 @@ private:
         json_object_object_add(obj, "errorNotifications", json_object_new_boolean(errorNotifications->isChecked()));
         json_object_object_add(obj, "tray", json_object_new_boolean(tray->isChecked()));
         json_object_object_add(obj, "silenceDeprecations", jsonList(warnings));
+
+        if (jsEnabled->isChecked()) {
+            auto *js = json_object_new_object();
+            json_object_object_add(js, "entry", jsonString(jsEntry->text()));
+            json_object_object_add(js, "output", jsonString(jsOutput->text()));
+            json_object_object_add(js, "minify", json_object_new_boolean(jsMinify->isChecked()));
+            json_object_object_add(js, "sourceMap", json_object_new_boolean(jsMap->isChecked()));
+            if (jsMode->currentIndex() != 0)
+                json_object_object_add(js, "watch", jsMode->currentIndex() == 1 ? jsonList(jsPaths) : json_object_new_array());
+            json_object_object_add(obj, "javascript", js);
+        } else {
+            json_object_object_add(obj, "javascript", json_object_new_boolean(false));
+        }
+        auto *entries = json_object_new_object();
+        for (int row = 0; row < tasks->rowCount(); ++row) {
+            auto *item = tasks->item(row, 0);
+            auto options = parseConfig(item->data(Qt::UserRole).toByteArray());
+            json_object_object_add(entries, item->text().toUtf8().constData(), options.release());
+        }
+        json_object_object_add(obj, "tasks", entries);
 
         auto *files = json_object_new_object();
         for (int row = 0; row < targets->rowCount(); ++row) {
@@ -1135,6 +1338,10 @@ private:
     void save(bool restart = false)
     {
         const int result = restart ? SWATCH_SETTINGS_APPLY : QDialog::Accepted;
+        if (jsEnabled->isChecked() && jsMode->currentIndex() == 1 && jsPaths->toPlainText().trimmed().isEmpty()) {
+            showError("Укажи пути наблюдения JavaScript или выбери другой режим.");
+            return;
+        }
         const Json edited = values();
         if (size_t(targets->rowCount()) != size_t(json_object_object_length(member(edited.get(), "targets")))) {
             showError("Каждый исходный SCSS-файл должен быть указан только один раз.");
@@ -1152,13 +1359,24 @@ private:
             if (json_object_equal(value, before))
                 continue;
             auto *previous = member(config.get(), key);
-            if ((qstrcmp(key, "liveReload") == 0 || qstrcmp(key, "lightningCss") == 0 || qstrcmp(key, "autoprefixer") == 0)
+            if (qstrcmp(key, "watch") == 0 && watch->text().isEmpty() && !targets->rowCount() && jsEnabled->isChecked()) {
+                json_object_object_del(config.get(), key);
+                continue;
+            }
+            if (qstrcmp(key, "javascript") == 0 && !jsEnabled->isChecked()) {
+                json_object_object_del(config.get(), key);
+                continue;
+            }
+            if ((qstrcmp(key, "javascript") == 0 || qstrcmp(key, "liveReload") == 0 ||
+                 qstrcmp(key, "lightningCss") == 0 || qstrcmp(key, "autoprefixer") == 0)
                 && json_object_is_type(value, json_type_object)
                 && json_object_is_type(previous, json_type_object)) {
                 json_object_object_foreach(value, option, setting) {
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
+                if (qstrcmp(key, "javascript") == 0 && !member(value, "watch"))
+                    json_object_object_del(previous, "watch");
                 if (qstrcmp(key, "lightningCss") == 0 && !member(value, "browsers"))
                     json_object_object_del(previous, "browsers");
             } else if (qstrcmp(key, "name") == 0 && name->text().isEmpty()) {
@@ -1224,7 +1442,11 @@ private:
     const QString replaceDigest;
     Json baseline;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
-    QTableWidget *targets;
+    QLineEdit *jsEntry, *jsOutput;
+    QCheckBox *jsEnabled, *jsMinify, *jsMap;
+    QComboBox *jsMode;
+    QPlainTextEdit *jsPaths;
+    QTableWidget *targets, *tasks;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
     QCheckBox *sourceMap, *live, *lan, *notifications, *errorNotifications, *tray, *removePrefixes;
     QSpinBox *port, *indentWidth, *indentTabs;

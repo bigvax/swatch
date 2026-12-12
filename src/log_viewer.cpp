@@ -826,7 +826,18 @@ private:
 
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_WIN
     QApplication app(argc, argv);
+    const QStringList arguments = app.arguments();
+#else
+    // KDE interprets --config as an INI file. Keep legacy Swatch arguments out of Qt.
+    QStringList arguments;
+    for (int i = 0; i < argc; ++i)
+        arguments << QFile::decodeName(argv[i]);
+    int qtArgc = 1;
+    char *qtArgs[] = {argv[0], nullptr};
+    QApplication app(qtArgc, qtArgs);
+#endif
     const auto iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/icons/swatch-log");
     const bool svgSupported = QImageReader::supportedImageFormats().contains("svg");
     app.setWindowIcon(QIcon(iconPath + (svgSupported ? ".svg" : ".png")));
@@ -837,10 +848,10 @@ int main(int argc, char **argv)
     const QCommandLineOption title(QStringLiteral("project"), QStringLiteral("Имя проекта"), QStringLiteral("имя"));
     const QCommandLineOption unit(QStringLiteral("unit"), QStringLiteral("Служба systemd"), QStringLiteral("служба"));
     const QCommandLineOption file(QStringLiteral("file"), QStringLiteral("Текстовый журнал"), QStringLiteral("путь"));
-    const QCommandLineOption config(QStringLiteral("config"), QStringLiteral("Настройки проекта"), QStringLiteral("путь"));
+    const QCommandLineOption config(QStringList{QStringLiteral("project-config"), QStringLiteral("config")}, QStringLiteral("Настройки проекта"), QStringLiteral("путь"));
     const QCommandLineOption managed(QStringLiteral("managed-file"), QStringLiteral("Собственный журнал проекта Swatch"));
     parser.addOptions({title, unit, file, config, managed});
-    parser.process(app);
+    parser.process(arguments);
     if (parser.value(unit).isEmpty() && parser.value(file).isEmpty())
         parser.showHelp(2);
 

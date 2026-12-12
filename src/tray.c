@@ -354,7 +354,7 @@ static void open_history(struct tray *tray)
         return;
     }
 
-    char *args[12] = {viewer, "--project", tray->description, "--config", tray->config};
+    char *args[12] = {viewer, "--project", tray->description, "--project-config", tray->config};
     size_t count = 5;
     if (tray->journal_unit) {
         args[count++] = "--unit";
