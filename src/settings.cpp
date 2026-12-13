@@ -463,7 +463,7 @@ void showAbout()
         "В&nbsp;журнале видны результаты сборки и&nbsp;ошибки Sass, а&nbsp;при&nbsp;подключении журнала PHP "
         "появляются и&nbsp;сообщения сервера.</p>"
         "<p>Домашняя&nbsp;страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
-        "<p>Автор: Максим&nbsp;Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>,&nbsp;2026</p>"
+        "<p>Автор: Максим&nbsp;Живлюк,&nbsp;2026</p>"
         "<p>Код Swatch распространяется по&nbsp;<a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии&nbsp;MIT</a></p>"
         "<p>Авторское право &copy;&nbsp;2026, Максим&nbsp;Живлюк</p>"), 1);
     tabs->addTab(overview, "О\u00a0программе");
@@ -1344,13 +1344,25 @@ private:
         auto *buttons = new QHBoxLayout;
         auto *add = new QPushButton(breezeIcon("folder-open"), "Добавить папку…");
         auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
+        auto *changeCase = new QPushButton(breezeIcon("configure"), "Изменить регистр…");
+        changeCase->setToolTip("Настроить регистр имени и расширения для выбранной папки");
         buttons->addWidget(add);
+        buttons->addWidget(changeCase);
         buttons->addWidget(remove);
         buttons->addStretch();
         fields->addRow(buttons);
-        remove->setEnabled(false);
-        connect(imageRules, &QTableWidget::currentCellChanged, this, [remove](int row) {
+        const auto updateSelection = [remove, changeCase](int row) {
             remove->setEnabled(row >= 0);
+            changeCase->setEnabled(row >= 0);
+        };
+        connect(imageRules, &QTableWidget::currentCellChanged, this, updateSelection);
+        if (imageRules->rowCount()) imageRules->setCurrentCell(0, 1);
+        updateSelection(imageRules->currentRow());
+        connect(changeCase, &QPushButton::clicked, this, [this] {
+            const int row = imageRules->currentRow();
+            if (row < 0) return;
+            if (auto *edit = qobject_cast<QPushButton *>(imageRules->cellWidget(row, 3)))
+                edit->click();
         });
         connect(remove, &QPushButton::clicked, this, [this] { imageRules->removeRow(imageRules->currentRow()); });
         connect(add, &QPushButton::clicked, this, [this, append] {
