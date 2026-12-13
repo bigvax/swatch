@@ -1,6 +1,7 @@
 <p align="center">
 	<img src="./doc/title.svg" alt="Описание">
 </p>
+
 # Swatch
 
 Swatch помогает разрабатывать сайты локально на Linux и Windows. Он следит за файлами
