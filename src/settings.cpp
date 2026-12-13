@@ -5,6 +5,8 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QButtonGroup>
+#include <QRadioButton>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QMenu>
@@ -234,11 +236,12 @@ QPixmap lanQrCode(const QUrl &url)
     return QPixmap::fromImage(image);
 }
 
-void addLanPreview(QFormLayout *form, QCheckBox *live, QCheckBox *lan, QSpinBox *port)
+void showLanPreview(QWidget *parent, int port)
 {
-    auto *panel = new QWidget;
-    auto *details = new QFormLayout(panel);
-    details->setContentsMargins(0, 0, 0, 0);
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Предпросмотр в локальной сети");
+    dialog.setMinimumWidth(420);
+    auto *details = new QFormLayout(&dialog);
     auto *hosts = new QComboBox;
     details->addRow("Локальный IP", hosts);
     auto *address = new BrowserLink("link");
@@ -250,14 +253,17 @@ void addLanPreview(QFormLayout *form, QCheckBox *live, QCheckBox *lan, QSpinBox 
     auto *hint = new QLabel;
     hint->setWordWrap(true);
     details->addRow(hint);
-    form->addRow(panel);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    details->addRow(buttons);
 
     const auto updateAddress = [=] {
         QUrl url;
         if (!hosts->currentText().isEmpty()) {
             url.setScheme("http");
             url.setHost(hosts->currentText());
-            url.setPort(port->value());
+            url.setPort(port);
         }
         address->setUrl(url);
         address->setToolTip(url.toDisplayString());
@@ -267,30 +273,16 @@ void addLanPreview(QFormLayout *form, QCheckBox *live, QCheckBox *lan, QSpinBox 
         hint->setText(url.isEmpty() ? "Локальный IPv4-адрес не найден. Подключись к локальной сети."
             : "Открой ссылку на телефоне в той же сети. Настройка применяется после перезапуска Swatch.");
     };
-    const auto refresh = [=] {
-        const bool enabled = live->isChecked() && lan->isChecked();
-        form->setRowVisible(panel, enabled);
-        if (!enabled)
-            return;
-        QStringList addresses;
-        lan_foreach_address([](const char *text, uint32_t, uint32_t, void *data) {
-            static_cast<QStringList *>(data)->append(QString::fromLatin1(text));
-        }, &addresses);
-        addresses.removeDuplicates();
-        const QString selected = hosts->currentText();
-        const QSignalBlocker block(hosts);
-        hosts->clear();
-        hosts->addItems(addresses);
-        if (const int index = hosts->findText(selected); index >= 0)
-            hosts->setCurrentIndex(index);
-        details->setRowVisible(hosts, addresses.size() > 1);
-        updateAddress();
-    };
-    QObject::connect(live, &QCheckBox::toggled, panel, refresh);
-    QObject::connect(lan, &QCheckBox::toggled, panel, refresh);
-    QObject::connect(hosts, &QComboBox::currentTextChanged, panel, updateAddress);
-    QObject::connect(port, &QSpinBox::valueChanged, panel, updateAddress);
-    refresh();
+    QStringList addresses;
+    lan_foreach_address([](const char *text, uint32_t, uint32_t, void *data) {
+        static_cast<QStringList *>(data)->append(QString::fromLatin1(text));
+    }, &addresses);
+    addresses.removeDuplicates();
+    hosts->addItems(addresses);
+    details->setRowVisible(hosts, addresses.size() > 1);
+    QObject::connect(hosts, &QComboBox::currentTextChanged, &dialog, updateAddress);
+    updateAddress();
+    dialog.exec();
 }
 
 void showSettingsHelp(QWidget *parent, const QString &topic)
@@ -471,7 +463,7 @@ void showAbout()
         "В&nbsp;журнале видны результаты сборки и&nbsp;ошибки Sass, а&nbsp;при&nbsp;подключении журнала PHP "
         "появляются и&nbsp;сообщения сервера.</p>"
         "<p>Домашняя&nbsp;страница: <a href='https://github.com/bigvax/swatch'>github.com/bigvax/swatch</a></p>"
-        "<p>Автор: Максим&nbsp;Живлюк, <a href='mailto:bigvax@mail.ru'>bigvax@mail.ru</a>,&nbsp;2026</p>"
+        "<p>Автор: Максим&nbsp;Живлюк,&nbsp;2026</p>"
         "<p>Код Swatch распространяется по&nbsp;<a href='https://github.com/bigvax/swatch/blob/main/LICENSE'>лицензии&nbsp;MIT</a></p>"
         "<p>Авторское право &copy;&nbsp;2026, Максим&nbsp;Живлюк</p>"), 1);
     tabs->addTab(overview, "О\u00a0программе");
@@ -720,7 +712,7 @@ public:
         layout->addWidget(tabs, 1);
 
         auto *mainPage = new SettingsPage(true);
-        tabs->addTab(mainPage, breezeIcon("code-context"), "Основные настройки");
+        tabs->addTab(mainPage, breezeIcon("code-context"), "Основные");
         auto *general = mainPage->addSection("Общие настройки", 0);
         auto *build = mainPage->addSection("Настройка SCSS", 1);
         name = new QLineEdit(stringValue(member(config, "name")));
@@ -817,25 +809,39 @@ public:
         const bool liveEnabled = json_object_is_type(options, json_type_object);
         live = checkbox(reload, "Обновлять страницу после изменений", liveEnabled);
         auto *liveFields = new QWidget;
-        auto *liveForm = new QFormLayout(liveFields);
-        liveForm->setContentsMargins(0, 0, 0, 0);
-        liveForm->setFormAlignment(Qt::AlignTop);
-        liveForm->setRowWrapPolicy(QFormLayout::DontWrapRows);
-        liveForm->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-        liveForm->setVerticalSpacing(10);
+        auto *outer = new QVBoxLayout(liveFields);
+        outer->setContentsMargins(0, 0, 0, 0);
+        outer->setSpacing(13);
+        auto *top = new QHBoxLayout;
+        top->setSpacing(16);
+        outer->addLayout(top);
+        auto section = [](QString title) {
+            auto *box = new QGroupBox(title);
+            auto *layout = new QFormLayout(box);
+            layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            layout->setVerticalSpacing(7);
+            return layout;
+        };
+        auto *liveForm = section("Основной сайт");
+        auto *right = section("Предпросмотр");
+        top->addWidget(liveForm->parentWidget(), 1);
+        top->addWidget(right->parentWidget(), 1);
+        auto *full = new QFormLayout;
+        full->setVerticalSpacing(11);
+        outer->addLayout(full);
         reload->addRow(liveFields);
         liveFields->setEnabled(liveEnabled);
         connect(live, &QCheckBox::toggled, liveFields, &QWidget::setEnabled);
         serverMode = new QComboBox;
         serverMode->addItems({"Прокси", "Встроенный HTTP-сервер"});
         serverMode->setCurrentIndex(member(options, "staticRoot") ? 1 : 0);
-        liveForm->addRow("Основной сайт", serverMode);
+        liveForm->addRow("Режим", serverMode);
         const int siteRow = liveForm->rowCount();
         siteRoot = directoryField(liveForm, "Папка сайта", stringValue(member(options, "staticRoot"),
             projectDirectory().exists("www") ? "www" : "."));
         siteRoot->setToolTip("Укажи папку с index.html. Файлы PHP не выполняются.");
         proxy = new QLineEdit(stringValue(member(options, "proxy"), "http://{name}"));
-        liveForm->addRow("Исходный адрес сайта", proxy);
+        liveForm->addRow("Адрес сайта", proxy);
         auto *sourceAddress = new BrowserLink("external-link-symbolic");
         sourceAddress->setAccessibleName("Исходный адрес сайта");
         liveForm->addRow(QString(), sourceAddress);
@@ -861,22 +867,46 @@ public:
         auto *portValue = member(options, "port");
         const auto number = json_object_get_int64(portValue);
         port->setValue(number >= 1 && number <= 65535 ? int(number) : 8088);
-        liveForm->addRow("Локальный порт", port);
+        auto *portRow = new QHBoxLayout;
+        auto *showAddress = new QPushButton("IP и QR-код…");
+        portRow->addWidget(port);
+        portRow->addStretch();
+        portRow->addWidget(showAddress);
+        right->addRow("Локальный порт", portRow);
+        connect(showAddress, &QPushButton::clicked, this, [this] {
+            showLanPreview(this, port->value());
+        });
         auto *localAddress = new BrowserLink("link");
         localAddress->setToolTip("Новый порт начнёт работать после перезапуска Swatch.");
-        liveForm->addRow("Адрес для браузера", localAddress);
+        right->addRow("В браузере", localAddress);
         const auto updateAddress = [localAddress](int value) {
             localAddress->setUrl(QUrl(QStringLiteral("http://localhost:%1").arg(value)));
         };
         connect(port, &QSpinBox::valueChanged, localAddress, updateAddress);
         updateAddress(port->value());
-        lan = checkbox(liveForm, "Разрешить предпросмотр в локальной сети", json_object_get_boolean(member(options, "lan")));
-        addLanPreview(liveForm, live, lan, port);
-        addRoutes(liveForm, options);
-        liveWatch = directoryField(liveForm, "Папка наблюдения", stringValue(member(options, "watch"), "."));
-        extensions = listField(liveForm, "Расширения файлов",
+        lan = checkbox(right, "Разрешить предпросмотр в локальной сети", json_object_get_boolean(member(options, "lan")));
+        showAddress->setVisible(lan->isChecked());
+        connect(lan, &QCheckBox::toggled, showAddress, &QWidget::setVisible);
+        addRoutes(full, options);
+        liveWatch = directoryField(full, "Папка наблюдения", stringValue(member(options, "watch"), "."));
+        auto *lists = new QHBoxLayout;
+        lists->setSpacing(16);
+        auto makeList = [&](QString label, QString content) {
+            auto *column = new QVBoxLayout;
+            column->setSpacing(5);
+            column->addWidget(new QLabel(label));
+            auto *field = new QPlainTextEdit(content);
+            field->setAccessibleName(label);
+            field->setFixedHeight(field->fontMetrics().lineSpacing() * 8 + 16);
+            field->setPlaceholderText("По одному значению на строку");
+            column->addWidget(field);
+            lists->addLayout(column, 1);
+            return field;
+        };
+        extensions = makeList("Расширения файлов",
             liveEnabled ? listText(member(options, "extensions")) : ".php\n.html\n.htm\n.tpl\n.scss\n.css\n.js\n.mjs");
-        ignore = listField(liveForm, "Исключённые пути", listText(member(options, "ignore")));
+        ignore = makeList("Исключённые пути", listText(member(options, "ignore")));
+        outer->addLayout(lists);
 
         auto *advanced = page(tabs, "Дополнительно", "configure");
         notifications = checkbox(advanced, "Уведомлять об изменениях файлов",
@@ -1013,18 +1043,21 @@ private:
         return QDir(base.absoluteFilePath(QDir::fromNativeSeparators(projectRoot->text())));
     }
 
+    enum RouteColumn { RoutePath, RouteTarget, RouteMode };
+
     bool routeIsProxy(int row) const
     {
-        auto *mode = qobject_cast<QComboBox *>(routes->cellWidget(row, 1));
+        auto *mode = qobject_cast<QComboBox *>(routes->cellWidget(row, RouteMode));
         return mode && mode->currentIndex() == 1;
     }
 
     void addRoutes(QFormLayout *form, json_object *options)
     {
         routes = new QTableWidget(0, 3);
-        routes->setHorizontalHeaderLabels({"Путь на сайте", "Обработка", "Папка или адрес сервера"});
-        routes->horizontalHeader()->setStretchLastSection(true);
-        routes->setColumnWidth(0, 156);
+        routes->setHorizontalHeaderLabels({"Путь на сайте", "Папка или адрес сервера", "Обработка"});
+        routes->horizontalHeader()->setSectionResizeMode(RouteTarget, QHeaderView::Stretch);
+        routes->setColumnWidth(RoutePath, 200);
+        routes->setColumnWidth(RouteMode, 220);
         routes->verticalHeader()->hide();
         routes->setSelectionBehavior(QAbstractItemView::SelectRows);
         routes->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -1041,12 +1074,16 @@ private:
         buttons->addStretch();
         area->setSpacing(5);
         buttons->setSpacing(6);
-        auto *hint = new QLabel("Для остальных адресов действует настройка «Основной сайт».");
+        auto *hint = new QLabel("Остальные адреса обрабатывает основной сайт.");
         hint->setWordWrap(true);
-        area->addWidget(hint);
+        auto *title = new QHBoxLayout;
+        title->addWidget(new QLabel("<b>Разделы сайта</b>"));
+        title->addSpacing(12);
+        title->addWidget(hint, 1);
+        area->addLayout(title);
         area->addWidget(routes);
         area->addLayout(buttons);
-        form->addRow("Разделы сайта", area);
+        form->addRow(area);
         const auto selection = [this, browse, remove] {
             int row = routes->currentRow();
             browse->setEnabled(row >= 0 && !routeIsProxy(row));
@@ -1055,20 +1092,20 @@ private:
         const auto append = [this, selection](const QString &prefix, const QString &source, bool remote) {
             int row = routes->rowCount();
             routes->insertRow(row);
-            routes->setItem(row, 0, new QTableWidgetItem(prefix));
+            routes->setItem(row, RoutePath, new QTableWidgetItem(prefix));
             auto *mode = new QComboBox;
             mode->addItems({"Встроенный сервер", "Прокси"});
             mode->setCurrentIndex(remote ? 1 : 0);
-            routes->setColumnWidth(1, qMax(182, mode->sizeHint().width() + 10));
-            routes->setCellWidget(row, 1, mode);
+            routes->setColumnWidth(RouteMode, qMax(220, mode->sizeHint().width() + 10));
+            routes->setCellWidget(row, RouteMode, mode);
             auto *target = new QTableWidgetItem(source);
             target->setToolTip("Встроенный сервер открывает файлы из папки. Прокси передаёт полный путь на указанный сервер.");
-            routes->setItem(row, 2, target);
+            routes->setItem(row, RouteTarget, target);
             connect(mode, &QComboBox::currentIndexChanged, this, [this, target, selection](int index) {
                 // Preserve each value while switching modes in the editor.
                 target->setData(Qt::UserRole + 1 - index, target->text());
                 target->setText(target->data(Qt::UserRole + index).toString());
-                routes->setCurrentCell(target->row(), 2);
+                routes->setCurrentCell(target->row(), RouteTarget);
                 selection();
             });
         };
@@ -1085,7 +1122,7 @@ private:
             const QDir base = projectDirectory();
             int row = routes->currentRow();
             if (!adding && (row < 0 || routeIsProxy(row))) return;
-            const QString start = adding ? base.path() : base.absoluteFilePath(routes->item(row, 2)->text());
+            const QString start = adding ? base.path() : base.absoluteFilePath(routes->item(row, RouteTarget)->text());
             const QString path = QFileDialog::getExistingDirectory(this, "Папка раздела", start);
             if (path.isEmpty()) return;
             const QString relative = base.relativeFilePath(path);
@@ -1093,18 +1130,18 @@ private:
             if (adding) {
                 append("/" + QDir(path).dirName() + "/", folder, false);
                 row = routes->rowCount() - 1;
-                routes->setCurrentCell(row, 0);
-                routes->editItem(routes->item(row, 0));
+                routes->setCurrentCell(row, RoutePath);
+                routes->editItem(routes->item(row, RoutePath));
             } else {
-                routes->item(row, 2)->setText(folder);
+                routes->item(row, RouteTarget)->setText(folder);
             }
         };
         menu->addAction("Встроенный сервер…", this, [choose] { choose(true); });
         menu->addAction("Прокси…", this, [this, append] {
             append("/", "http://", true);
             const int row = routes->rowCount() - 1;
-            routes->setCurrentCell(row, 0);
-            routes->editItem(routes->item(row, 0));
+            routes->setCurrentCell(row, RoutePath);
+            routes->editItem(routes->item(row, RoutePath));
         });
         connect(browse, &QPushButton::clicked, this, [choose] { choose(false); });
         connect(remove, &QPushButton::clicked, this, [this, selection] {
@@ -1152,23 +1189,119 @@ private:
         return field;
     }
 
+    void editImageCase(QTableWidgetItem *item, QPushButton *button)
+    {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Преобразование регистра");
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *folder = new QLabel("Папка в проекте — " + item->text());
+        folder->setTextFormat(Qt::PlainText);
+        layout->addWidget(folder);
+        auto *columns = new QHBoxLayout;
+        layout->addLayout(columns);
+        auto config = parseConfig(item->data(Qt::UserRole).toByteArray());
+        const QStringList modes = {"keep", "lower", "upper", "first", "words"};
+        const QStringList labels = {"Не менять", "все строчные", "ВСЕ ПРОПИСНЫЕ",
+                                    "Первая прописная", "Каждое Слово С Прописной"};
+        auto column = [&](QString label, const char *field, int count) {
+            auto *box = new QGroupBox(label);
+            auto *choices = new QVBoxLayout(box);
+            auto *group = new QButtonGroup(box);
+            for (int i = 0; i < count; i++) {
+                auto *option = new QRadioButton(labels.at(i));
+                choices->addWidget(option);
+                group->addButton(option, i);
+            }
+            choices->addStretch();
+            int index = modes.indexOf(stringValue(member(config.get(), field)));
+            group->button(index < 0 || index >= count ? 0 : index)->setChecked(true);
+            columns->addWidget(box, 1);
+            return group;
+        };
+        auto *name = column("Имя файла", "name", 5);
+        auto *ext = column("Расширение", "extension", 4);
+        auto *mixed = new QCheckBox("Не менять имена со смешанным регистром");
+        mixed->setChecked(json_object_get_boolean(member(config.get(), "skipMixed")));
+        layout->addWidget(mixed);
+        auto *form = new QFormLayout;
+        layout->addLayout(form);
+        auto *separators = new QLineEdit(stringValue(member(config.get(), "separators"), " -_."));
+        form->addRow("Разделители слов", separators);
+        auto *sample = new QLineEdit("Castle_Roland-02.JPG");
+        form->addRow("Пример", sample);
+        auto *result = new QLineEdit;
+        result->setReadOnly(true);
+        form->addRow("Результат", result);
+        auto *hint = new QLabel("Меняются только имена в папке результата. Исходники и имена папок сохраняются.");
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+        auto update = [&] {
+            separators->setEnabled(name->checkedId() == 4);
+            auto convert = [&](QString text, int mode) {
+                if (mode == 0 || (mixed->isChecked() && text != text.toUpper() && text != text.toLower()))
+                    return text;
+                if (mode == 2) return text.toUpper();
+                text = text.toLower();
+                if (mode == 1) return text;
+                QString out;
+                bool start = true;
+                for (QChar ch : text) {
+                    out += start ? QString(ch).toUpper() : QString(ch);
+                    start = mode == 4 && separators->text().contains(ch);
+                }
+                return out;
+            };
+            const auto text = sample->text();
+            int dot = text.lastIndexOf('.');
+            result->setText(dot > 0 ? convert(text.left(dot), name->checkedId()) + "." +
+                            convert(text.mid(dot + 1), ext->checkedId()) : convert(text, name->checkedId()));
+        };
+        for (auto *group : {name, ext})
+            connect(group, &QButtonGroup::idClicked, &dialog, update);
+        for (auto *field : {sample, separators})
+            connect(field, &QLineEdit::textChanged, &dialog, update);
+        connect(mixed, &QCheckBox::toggled, &dialog, update);
+        update();
+        auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        actions->button(QDialogButtonBox::Ok)->setText("Применить");
+        actions->button(QDialogButtonBox::Cancel)->setText("Отмена");
+        layout->addWidget(actions);
+        connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        dialog.resize(510, dialog.sizeHint().height());
+        if (dialog.exec() != QDialog::Accepted) return;
+        if (!name->checkedId() && !ext->checkedId()) {
+            item->setData(Qt::UserRole, {});
+            button->setText("Не менять…");
+            return;
+        }
+        Json rule(json_object_new_object(), json_object_put);
+        json_object_object_add(rule.get(), "name", jsonString(modes.at(name->checkedId())));
+        json_object_object_add(rule.get(), "extension", jsonString(modes.at(ext->checkedId())));
+        json_object_object_add(rule.get(), "skipMixed", json_object_new_boolean(mixed->isChecked()));
+        json_object_object_add(rule.get(), "separators", jsonString(separators->text()));
+        item->setData(Qt::UserRole, QByteArray(json_object_to_json_string(rule.get())));
+        button->setText("Настроено…");
+    }
+
     void addImagePermissions(QFormLayout *fields, json_object *options)
     {
-        auto *hint = new QLabel("<b>Дополнительные форматы</b><br>Отметь папки, для которых разрешены копии в другом формате. Разрешение не распространяется на подпапки.");
+        auto *hint = new QLabel("<b>Правила для папок</b><br>Флажок разрешает конвертацию. Регистр настраивается отдельно. Подпапки не наследуют правила.");
         hint->setWordWrap(true);
         fields->addRow(hint);
-        imageRules = new QTableWidget(0, 3);
-        imageRules->setHorizontalHeaderLabels({"Разрешить", "Папка в проекте", "Формат копии"});
+        imageRules = new QTableWidget(0, 4);
+        imageRules->setHorizontalHeaderLabels({"Конвертация", "Папка в проекте", "Формат копии", "Регистр"});
         imageRules->verticalHeader()->hide();
         imageRules->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
         imageRules->setColumnWidth(0, 100);
-        imageRules->setColumnWidth(2, 195);
+        imageRules->setColumnWidth(2, 180);
+        imageRules->setColumnWidth(3, 150);
         imageRules->setSelectionBehavior(QAbstractItemView::SelectRows);
         imageRules->setSelectionMode(QAbstractItemView::SingleSelection);
         imageRules->setFixedHeight(imageRules->horizontalHeader()->sizeHint().height() +
                                    2 * imageRules->verticalHeader()->defaultSectionSize() + 5);
         fields->addRow(imageRules);
-        const auto append = [this](const QString &folder, const QString &format) {
+        const auto append = [this](const QString &folder, const QString &format, json_object *rule = nullptr) {
             int row = imageRules->rowCount();
             imageRules->insertRow(row);
             auto *item = new QTableWidgetItem(folder);
@@ -1188,23 +1321,48 @@ private:
             connect(allow, &QCheckBox::toggled, mode, &QWidget::setEnabled);
             imageRules->setCellWidget(row, 0, allow);
             imageRules->setCellWidget(row, 2, mode);
+            auto *edit = new QPushButton(rule ? "Настроено…" : "Не менять…");
+            if (rule) item->setData(Qt::UserRole, QByteArray(json_object_to_json_string(rule)));
+            imageRules->setCellWidget(row, 3, edit);
+            connect(edit, &QPushButton::clicked, this, [this, item, edit] {
+                imageRules->setCurrentCell(item->row(), 1);
+                editImageCase(item, edit);
+            });
         };
+        auto *cases = member(options, "caseFolders");
         auto *rules = member(options, "convertFolders");
         if (json_object_is_type(rules, json_type_object)) {
             json_object_object_foreach(rules, path, value) {
-                append(QString::fromUtf8(path), stringValue(value));
+                append(QString::fromUtf8(path), stringValue(value), member(cases, path));
+            }
+        }
+        if (json_object_is_type(cases, json_type_object)) {
+            json_object_object_foreach(cases, path, rule) {
+                if (!member(rules, path)) append(QString::fromUtf8(path), {}, rule);
             }
         }
         auto *buttons = new QHBoxLayout;
         auto *add = new QPushButton(breezeIcon("folder-open"), "Добавить папку…");
         auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
+        auto *changeCase = new QPushButton(breezeIcon("configure"), "Изменить регистр…");
+        changeCase->setToolTip("Настроить регистр имени и расширения для выбранной папки");
         buttons->addWidget(add);
+        buttons->addWidget(changeCase);
         buttons->addWidget(remove);
         buttons->addStretch();
         fields->addRow(buttons);
-        remove->setEnabled(false);
-        connect(imageRules, &QTableWidget::currentCellChanged, this, [remove](int row) {
+        const auto updateSelection = [remove, changeCase](int row) {
             remove->setEnabled(row >= 0);
+            changeCase->setEnabled(row >= 0);
+        };
+        connect(imageRules, &QTableWidget::currentCellChanged, this, updateSelection);
+        if (imageRules->rowCount()) imageRules->setCurrentCell(0, 1);
+        updateSelection(imageRules->currentRow());
+        connect(changeCase, &QPushButton::clicked, this, [this] {
+            const int row = imageRules->currentRow();
+            if (row < 0) return;
+            if (auto *edit = qobject_cast<QPushButton *>(imageRules->cellWidget(row, 3)))
+                edit->click();
         });
         connect(remove, &QPushButton::clicked, this, [this] { imageRules->removeRow(imageRules->currentRow()); });
         connect(add, &QPushButton::clicked, this, [this, append] {
@@ -1242,7 +1400,7 @@ private:
             label->setWordWrap(true);
             fields->addRow(label);
         };
-        note("Оптимизированные файлы сохраняют имена и расширения. Оригиналы остаются в исходной папке.");
+        note("По умолчанию имена и расширения сохраняются. Оригиналы остаются в исходной папке.");
         imageInput = directoryField(fields, "Исходная папка", stringValue(member(options, "input"), "images"));
         imageOutput = directoryField(fields, "Папка результата", stringValue(member(options, "output"), "www/img"));
         auto spin = [options, fields](QString label, const char *key, int fallback, QString zero) {
@@ -1519,13 +1677,18 @@ private:
             json_object_object_add(images, "input", jsonString(QDir::fromNativeSeparators(imageInput->text().trimmed())));
             json_object_object_add(images, "output", jsonString(QDir::fromNativeSeparators(imageOutput->text().trimmed())));
             auto *rules = json_object_new_object();
+            auto *cases = json_object_new_object();
             for (int row = 0; row < imageRules->rowCount(); ++row) {
+                auto *item = imageRules->item(row, 1);
+                if (auto rule = parseConfig(item->data(Qt::UserRole).toByteArray()))
+                    json_object_object_add(cases, item->text().toUtf8().constData(), rule.release());
                 const auto *allow = qobject_cast<QCheckBox *>(imageRules->cellWidget(row, 0));
                 auto *mode = qobject_cast<QComboBox *>(imageRules->cellWidget(row, 2));
                 json_object_object_add(rules, imageRules->item(row, 1)->text().toUtf8().constData(),
                                        jsonString(allow->isChecked() ? mode->currentData().toString() : "original"));
             }
             json_object_object_add(images, "convertFolders", rules);
+            json_object_object_add(images, "caseFolders", cases);
             json_object_object_add(images, "quality", json_object_new_int(imageQuality->value()));
             json_object_object_add(images, "width", json_object_new_int(imageWidth->value()));
             json_object_object_add(images, "height", json_object_new_int(imageHeight->value()));
@@ -1577,8 +1740,8 @@ private:
                     map = json_object_new_object();
                     json_object_object_add(reload, kind, map);
                 }
-                const auto key = routes->item(row, 0)->text().trimmed().toUtf8();
-                json_object_object_add(map, key.constData(), jsonString(routes->item(row, 2)->text().trimmed()));
+                const auto key = routes->item(row, RoutePath)->text().trimmed().toUtf8();
+                json_object_object_add(map, key.constData(), jsonString(routes->item(row, RouteTarget)->text().trimmed()));
             }
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
             json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
@@ -1658,13 +1821,13 @@ private:
         if (live->isChecked()) {
             QSet<QString> seen;
             for (int row = 0; row < routes->rowCount(); ++row) {
-                const QString path = routes->item(row, 0)->text().trimmed();
+                const QString path = routes->item(row, RoutePath)->text().trimmed();
                 if (path.isEmpty() || path == "/" || seen.contains(path)) {
                     showError("Укажи уникальный путь раздела, например /cluebook/.");
                     return;
                 }
                 seen.insert(path);
-                if (routes->item(row, 2)->text().trimmed().isEmpty()) {
+                if (routes->item(row, RouteTarget)->text().trimmed().isEmpty()) {
                     showError(routeIsProxy(row) ? "Укажи адрес прокси для " + path : "Выбери папку для " + path);
                     return;
                 }

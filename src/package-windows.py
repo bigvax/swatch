@@ -114,7 +114,7 @@ def main():
         shutil.copy2(repo / "doc/WINDOWS.md", package / "README-Windows.md")
         help_dir = runtime / "doc"
         help_dir.mkdir(exist_ok=True)
-        for name in ["help.md", *(f"help-{i}.png" for i in range(6))]:
+        for name in ["help.md", *(f"help-{i}.png" for i in range(7))]:
             shutil.copy2(repo / "doc" / name, help_dir / name)
         licenses = package / "licenses"
         shutil.copytree(args.qt / "share/licenses", licenses)

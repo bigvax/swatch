@@ -199,6 +199,36 @@ static gboolean read_images(struct build_tasks *tasks, json_object *options,
             return FALSE;
         }
     }
+    if (json_object_object_get_ex(options, "caseFolders", &item)) {
+        if (!json_object_is_type(item, json_type_object)) {
+            *error = g_strdup("В images.caseFolders ожидаются правила регистра по папкам.");
+            return FALSE;
+        }
+        const char *modes[] = {"keep", "lower", "upper", "first", NULL};
+        json_object_object_foreach(item, folder, rule) {
+            json_object *path = json_object_new_string(folder);
+            gboolean valid = image_path(path) && under(folder, json_object_get_string(input)) &&
+                json_object_is_type(rule, json_type_object);
+            json_object_put(path);
+            if (valid) {
+                json_object_object_foreach(rule, field, value) {
+                    if (!strcmp(field, "name") || !strcmp(field, "extension"))
+                        valid = readable_string(value) && (g_strv_contains(modes, json_object_get_string(value)) ||
+                            (!strcmp(field, "name") && !strcmp(json_object_get_string(value), "words")));
+                    else if (!strcmp(field, "skipMixed"))
+                        valid = json_object_is_type(value, json_type_boolean);
+                    else if (!strcmp(field, "separators"))
+                        valid = readable_string(value);
+                    else valid = FALSE;
+                    if (!valid) break;
+                }
+            }
+            if (!valid) {
+                *error = g_strdup_printf("Проверь правило регистра images.caseFolders для папки %s.", folder);
+                return FALSE;
+            }
+        }
+    }
     // A legacy global format is not permission to convert anything.
     if (json_object_object_get_ex(options, "convertFolders", &item)) {
         if (!json_object_is_type(item, json_type_object)) {
