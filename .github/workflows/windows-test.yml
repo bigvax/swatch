@@ -97,3 +97,14 @@ jobs:
               if (!$p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
             }
           }
+
+          '{"name":"LOL","tray":false,"liveReload":{"proxy":"http://127.0.0.1:18888","port":18889,"watch":".","staticRoutes":{"/cluebook/":"сайт"},"extensions":[".html"]}}' | Set-Content "$root\mixed.json" -Encoding utf8NoBOM
+          $server = Start-Process "C:\TestSwatch\runtime\swatch.exe" -ArgumentList "-c $root\mixed.json" -PassThru
+          try {
+            Start-Sleep -Seconds 3
+            $page = Invoke-WebRequest http://127.0.0.1:18889/cluebook/ -TimeoutSec 10
+            if ($page.Content -notmatch 'demo<script') { throw 'Missing static route' }
+            Write-Host "Mixed /cluebook/ HTTP $($page.StatusCode)"
+          } finally {
+            if (!$server.HasExited) { Stop-Process -Id $server.Id -Force; $server.WaitForExit() }
+          }

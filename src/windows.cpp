@@ -53,6 +53,7 @@ bool under(const QString &path, const QString &directory)
 struct LiveSettings {
     QByteArray upstream;
     bool staticSite = false;
+    std::shared_ptr<GHashTable> routes;
     unsigned port = 0;
     QString root;
     QSet<QString> extensions, outputs;
@@ -130,6 +131,12 @@ bool readLiveSettings(json_object *options, Project &project, QString &error)
         return false;
     }
     live.lan = json_object_get_boolean(lan);
+    GHashTable *routes = nullptr;
+    if (const char *problem = live_routes(options, project.directory.toUtf8().constData(), &routes)) {
+        error = QString::fromUtf8(problem);
+        return false;
+    }
+    if (routes) live.routes.reset(routes, g_hash_table_unref);
     live.staticSite = json_object_object_get_ex(options, "staticRoot", nullptr);
     if (live.staticSite) {
         const QString site = stringValue(member(options, "staticRoot"));
@@ -254,7 +261,9 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
     data.javascript = json_object_object_get_ex(config.get(), "javascript", nullptr);
-    const bool staticSite = member(field("liveReload"), "staticRoot") != nullptr;
+    auto *routes = member(field("liveReload"), "staticRoutes");
+    const bool staticSite = member(field("liveReload"), "staticRoot") ||
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes));
     auto *entries = field("targets");
     const Json empty(json_object_new_object(), json_object_put);
     if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.javascript || staticSite))
@@ -890,7 +899,7 @@ private:
     {
         if (preview || project.live.upstream.isEmpty())
             return;
-        preview = live_start(project.live.upstream.constData(), project.live.port, project.live.lan, project.live.staticSite);
+        preview = live_start(project.live.upstream.constData(), project.live.port, project.live.lan, project.live.staticSite, project.live.routes.get());
         if (preview) {
             log("Live Reload: " + browserAddress() + " → " + QString::fromUtf8(project.live.upstream));
             if (project.live.lan && !live_lan_available(preview))
@@ -1150,7 +1159,7 @@ private:
             reportError(error);
             return;
         }
-        if (project.live.upstream != updated.live.upstream || project.live.port != updated.live.port ||
+        if (project.live.routes || updated.live.routes || project.live.upstream != updated.live.upstream || project.live.port != updated.live.port ||
             project.live.staticSite != updated.live.staticSite || project.live.lan != updated.live.lan)
             stopPreview();
         pagePending = false;

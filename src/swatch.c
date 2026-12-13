@@ -750,6 +750,7 @@ struct live_settings {
     const struct build_tasks *tasks;
     char *root, *proxy;
     bool static_site;
+    GHashTable *routes;
     char **ignored, **outputs;
     size_t ignored_count, output_count;
     json_object *extensions;
@@ -837,6 +838,8 @@ static struct live_settings live_settings(json_object *config, const char *base,
         return live;
     if (!json_object_is_type(options, json_type_object))
         fail("liveReload должен быть объектом или false.");
+    const char *route_error = live_routes(options, base, &live.routes);
+    if (route_error) fail(route_error);
     live.static_site = json_object_object_get_ex(options, "staticRoot", NULL);
     if (live.static_site) {
         const char *site = string(options, "staticRoot");
@@ -903,6 +906,7 @@ static void free_settings(struct live_settings *live)
     free(live->ignored);
     free(live->outputs);
     free(live->root);
+    g_clear_pointer(&live->routes, g_hash_table_unref);
     free(live->proxy);
 }
 
@@ -1128,7 +1132,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     }
     struct live_server *server = NULL;
     if (live->proxy && watch_tree(&pages, live->root, live, NULL))
-        server = live_start(live->proxy, live->port, live->lan, live->static_site);
+        server = live_start(live->proxy, live->port, live->lan, live->static_site, live->routes);
     if (server) {
         printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
         if (live->lan && !live_lan_available(server))
@@ -1304,7 +1308,10 @@ static void validate(json_object *config)
         }
     }
     const bool javascript = json_object_object_get_ex(config, "javascript", NULL);
-    const bool static_site = member(member(config, "liveReload"), "staticRoot") != NULL;
+    json_object *reload = member(config, "liveReload");
+    json_object *routes = member(reload, "staticRoutes");
+    const bool static_site = member(reload, "staticRoot") ||
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes));
     json_object *targets = NULL;
     if (!json_object_object_get_ex(config, "targets", &targets) && (javascript || static_site)) {
         targets = json_object_new_object();
@@ -1619,7 +1626,7 @@ int main(int argc, char **argv)
             puts("Autoprefixer включён.");
     }
     const bool static_only = !json_object_object_length(member(config, "targets")) &&
-                             member(member(config, "liveReload"), "staticRoot");
+                             (member(member(config, "liveReload"), "staticRoot") || member(member(config, "liveReload"), "staticRoutes"));
     char *root = realpath(static_only ? "." : (string(config, "watch") ?: "."), NULL);
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))

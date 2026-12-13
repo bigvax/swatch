@@ -38,6 +38,8 @@
 #include <QSignalBlocker>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QScreen>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QTabBar>
 #include <QTabWidget>
@@ -538,14 +540,14 @@ void showAbout()
 class SettingsPage : public QScrollArea
 {
 public:
-    explicit SettingsPage(bool fillHeight)
-        : baseSpacing(fillHeight ? 10 : 8), extraSpacing(fillHeight ? 6 : 4)
+    explicit SettingsPage(bool fillHeight, bool compact = false)
+        : baseSpacing(compact ? 5 : fillHeight ? 10 : 8), extraSpacing(compact ? 0 : fillHeight ? 6 : 4)
     {
         setFrameShape(QFrame::NoFrame);
         setWidgetResizable(true);
         auto *contents = new QWidget;
         layout = new QVBoxLayout(contents);
-        layout->setSpacing(14);
+        layout->setSpacing(compact ? 8 : 14);
         if (!fillHeight) {
             form = makeForm(contents);
             layout->addStretch(1);
@@ -578,7 +580,7 @@ private:
     QFormLayout *makeForm(QWidget *container)
     {
         auto *entry = new QFormLayout;
-        entry->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        entry->setRowWrapPolicy(extraSpacing ? QFormLayout::WrapLongRows : QFormLayout::DontWrapRows);
         entry->setVerticalSpacing(baseSpacing);
         if (container->layout())
             static_cast<QVBoxLayout *>(container->layout())->addLayout(entry);
@@ -689,7 +691,7 @@ public:
     {
         const QString project = stringValue(member(config, "name"), fallback);
         setWindowTitle((creating ? QString("Новый проект Swatch — %1") : QString("Настройки Swatch — %1")).arg(project));
-        resize(850, 650);
+        resize(850, 748);
         auto *layout = new QVBoxLayout(this);
         auto *tabs = new QTabWidget;
         layout->addWidget(tabs, 1);
@@ -804,7 +806,7 @@ public:
         serverMode = new QComboBox;
         serverMode->addItems({"Прокси", "Встроенный HTTP-сервер"});
         serverMode->setCurrentIndex(member(options, "staticRoot") ? 1 : 0);
-        liveForm->addRow("Режим", serverMode);
+        liveForm->addRow("Основной сайт", serverMode);
         const int siteRow = liveForm->rowCount();
         siteRoot = directoryField(liveForm, "Папка сайта", stringValue(member(options, "staticRoot"),
             projectDirectory().exists("www") ? "www" : "."));
@@ -847,6 +849,7 @@ public:
         updateAddress(port->value());
         lan = checkbox(liveForm, "Разрешить предпросмотр в локальной сети", json_object_get_boolean(member(options, "lan")));
         addLanPreview(liveForm, live, lan, port);
+        addRoutes(liveForm, member(options, "staticRoutes"));
         liveWatch = directoryField(liveForm, "Папка наблюдения", stringValue(member(options, "watch"), "."));
         extensions = listField(liveForm, "Расширения файлов",
             liveEnabled ? listText(member(options, "extensions")) : ".php\n.html\n.htm\n.tpl\n.scss\n.css\n.js\n.mjs");
@@ -878,7 +881,7 @@ public:
             }
         });
         warnings = listField(advanced, "Скрывать предупреждения Sass", listText(member(config, "silenceDeprecations")));
-        auto *postPage = new SettingsPage(true);
+        auto *postPage = new SettingsPage(true, true);
         tabs->addTab(postPage, breezeIcon("view-filter"), "Постобработка");
         auto *postprocess = postPage->addSection("CSS", 0);
         auto *lightningValue = member(config, "lightningCss");
@@ -965,6 +968,10 @@ public:
         layout->addLayout(buttons);
         saveButton->setDefault(true);
         resize(qMax(this->width(), tabs->tabBar()->sizeHint().width() + 48), height());
+        const int available = screen()->availableGeometry().height() - 52;
+        const int needed = postPage->widget()->minimumSizeHint().height() +
+            layout->sizeHint().height() - tabs->sizeHint().height() + tabs->tabBar()->sizeHint().height() + 18;
+        resize(this->width(), qMin(available, qMax(height(), needed)));
         baseline = values();
     }
 
@@ -980,6 +987,74 @@ private:
     {
         const auto base = QFileInfo(path).dir();
         return QDir(base.absoluteFilePath(QDir::fromNativeSeparators(projectRoot->text())));
+    }
+
+    void addRoutes(QFormLayout *form, json_object *entries)
+    {
+        routes = new QTableWidget(0, 2);
+        routes->setHorizontalHeaderLabels({"Путь на сайте", "Папка на диске"});
+        routes->horizontalHeader()->setStretchLastSection(true);
+        routes->setColumnWidth(0, 190);
+        routes->verticalHeader()->hide();
+        routes->setSelectionBehavior(QAbstractItemView::SelectRows);
+        routes->setSelectionMode(QAbstractItemView::SingleSelection);
+        routes->setToolTip("Например, /cluebook/ → www/cluebook. Остальные адреса обслуживает основной сайт.");
+        routes->setFixedHeight(routes->horizontalHeader()->sizeHint().height() +
+                               2 * routes->verticalHeader()->defaultSectionSize() + 4);
+        auto append = [this](const QString &prefix, const QString &folder) {
+            int row = routes->rowCount();
+            routes->insertRow(row);
+            routes->setItem(row, 0, new QTableWidgetItem(prefix));
+            routes->setItem(row, 1, new QTableWidgetItem(folder));
+        };
+        if (json_object_is_type(entries, json_type_object)) {
+            json_object_object_foreach(entries, key, value) {
+                append(QString::fromUtf8(key), stringValue(value));
+            }
+        }
+        auto *area = new QVBoxLayout;
+        auto *buttons = new QHBoxLayout;
+        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить раздел");
+        auto *browse = new QPushButton(breezeIcon("folder-open"), "Выбрать папку…");
+        auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
+        for (auto *button : {add, browse, remove}) buttons->addWidget(button);
+        buttons->addStretch();
+        area->setSpacing(5);
+        buttons->setSpacing(6);
+        area->addWidget(routes);
+        area->addLayout(buttons);
+        form->addRow("Локальные разделы", area);
+        const auto selection = [this, browse, remove] {
+            const bool active = routes->currentRow() >= 0;
+            browse->setEnabled(active);
+            remove->setEnabled(active);
+        };
+        connect(routes, &QTableWidget::currentCellChanged, this, selection);
+        selection();
+        const auto choose = [this, append](bool adding) {
+            const QDir base = projectDirectory();
+            int row = routes->currentRow();
+            if (!adding && row < 0) return;
+            const QString start = adding ? base.path() : base.absoluteFilePath(routes->item(row, 1)->text());
+            const QString path = QFileDialog::getExistingDirectory(this, "Папка локального раздела", start);
+            if (path.isEmpty()) return;
+            const QString relative = base.relativeFilePath(path);
+            const QString folder = relative == ".." || relative.startsWith("../") ? path : relative;
+            if (adding) {
+                append("/" + QDir(path).dirName() + "/", folder);
+                row = routes->rowCount() - 1;
+                routes->setCurrentCell(row, 0);
+                routes->editItem(routes->item(row, 0));
+            } else {
+                routes->item(row, 1)->setText(folder);
+            }
+        };
+        connect(add, &QPushButton::clicked, this, [choose] { choose(true); });
+        connect(browse, &QPushButton::clicked, this, [choose] { choose(false); });
+        connect(remove, &QPushButton::clicked, this, [this, selection] {
+            routes->removeRow(routes->currentRow());
+            selection();
+        });
     }
 
     QLineEdit *directoryField(QFormLayout *form, const QString &label, const QString &value, bool root = false)
@@ -1168,18 +1243,20 @@ private:
         tasks->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
         tasks->setColumnWidth(0, 175);
         tasks->setColumnWidth(2, 210);
-        tasks->setMinimumHeight(115);
+        tasks->setMinimumHeight(68);
+        tasks->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         if (json_object_is_type(entries, json_type_object)) {
             json_object_object_foreach(entries, key, value) {
                 setTask(tasks->rowCount(), QString::fromUtf8(key), value);
             }
         }
         form->addRow(tasks);
-        form->addRow(new QLabel("Вывод команд доступен в журнале проекта."));
+        tasks->setToolTip("Вывод команд доступен в журнале проекта.");
         auto *actions = new QHBoxLayout;
         auto *add = new QPushButton(breezeIcon("list-add"), "Добавить задачу");
         auto *edit = new QPushButton(breezeIcon("document-properties"), "Изменить");
         auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить задачу");
+        actions->setSpacing(6);
         actions->addWidget(add);
         actions->addWidget(edit);
         actions->addWidget(remove);
@@ -1286,6 +1363,14 @@ private:
                 json_object_object_add(reload, "staticRoot", jsonString(siteRoot->text()));
             else
                 json_object_object_add(reload, "proxy", jsonString(proxy->text()));
+            if (routes->rowCount()) {
+                auto *map = json_object_new_object();
+                for (int row = 0; row < routes->rowCount(); row++) {
+                    const auto key = routes->item(row, 0)->text().trimmed().toUtf8();
+                    json_object_object_add(map, key.constData(), jsonString(routes->item(row, 1)->text().trimmed()));
+                }
+                json_object_object_add(reload, "staticRoutes", map);
+            }
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
             json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
             json_object_object_add(reload, "watch", jsonString(liveWatch->text()));
@@ -1361,6 +1446,11 @@ private:
             return;
         }
         const Json edited = values();
+        if (live->isChecked() && routes->rowCount() &&
+            routes->rowCount() != json_object_object_length(member(member(edited.get(), "liveReload"), "staticRoutes"))) {
+            showError("Укажи разные пути для локальных разделов.");
+            return;
+        }
         if (size_t(targets->rowCount()) != size_t(json_object_object_length(member(edited.get(), "targets")))) {
             showError("Каждый исходный SCSS-файл должен быть указан только один раз.");
             return;
@@ -1393,8 +1483,10 @@ private:
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
-                if (qstrcmp(key, "liveReload") == 0)
+                if (qstrcmp(key, "liveReload") == 0) {
                     json_object_object_del(previous, member(value, "staticRoot") ? "proxy" : "staticRoot");
+                    if (!member(value, "staticRoutes")) json_object_object_del(previous, "staticRoutes");
+                }
                 if (qstrcmp(key, "javascript") == 0 && !member(value, "watch"))
                     json_object_object_del(previous, "watch");
                 if (qstrcmp(key, "lightningCss") == 0 && !member(value, "browsers"))
@@ -1461,6 +1553,7 @@ private:
     const bool creating;
     const QString replaceDigest;
     Json baseline;
+    QTableWidget *routes;
     QComboBox *serverMode;
     QLineEdit *siteRoot;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;

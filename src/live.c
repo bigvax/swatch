@@ -59,6 +59,7 @@ struct live_server {
     struct event *wake, *timer, *heartbeat;
     CURLM *multi;
     char *upstream, *origin;
+    GHashTable *routes;
     unsigned port;
     evutil_socket_t signal[2];
     GThread *thread;
@@ -628,7 +629,7 @@ static void incoming(struct evhttp_request *request, void *argument)
     const char *uri = evhttp_request_get_uri(request);
     enum evhttp_cmd_type method = evhttp_request_get_command(request);
     if (!uri || strncmp(uri, LIVE_PATH, sizeof LIVE_PATH - 1) != 0) {
-        if (server->static_site) site_reply(server, request, uri);
+        if (server->static_site || server->routes) site_reply(server, request, uri);
         else proxy(server, request, uri);
         return;
     }
@@ -686,6 +687,7 @@ static void destroy(struct live_server *server)
     if (server->lan)
         g_array_unref(server->lan);
     g_free(server->origin);
+    g_clear_pointer(&server->routes, g_hash_table_unref);
     free(server->upstream);
     free(server);
 }
@@ -717,7 +719,7 @@ bool live_lan_available(const struct live_server *server)
     return server && server->lan && server->lan->len > 0;
 }
 
-struct live_server *live_start(const char *upstream, unsigned port, bool lan, bool static_site)
+struct live_server *live_start(const char *upstream, unsigned port, bool lan, bool static_site, GHashTable *routes)
 {
     struct live_server *server = calloc(1, sizeof *server);
     if (!server)
@@ -734,6 +736,7 @@ struct live_server *live_start(const char *upstream, unsigned port, bool lan, bo
     server->first_revision = server->revision;
     server->upstream = strdup(upstream);
     server->static_site = static_site;
+    server->routes = routes ? g_hash_table_ref(routes) : NULL;
     const char *path = static_site ? NULL : strchr(strstr(upstream, "://") + 3, '/');
     server->origin = path ? g_strndup(upstream, (size_t)(path - upstream)) : g_strdup(upstream);
     server->port = port;

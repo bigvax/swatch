@@ -99,15 +99,52 @@ static int site_open(const char *root, char **parts, bool *directory, gint64 *le
 #endif
 }
 
+// Store decoded, slash-delimited mount names without leading/trailing slashes.
+const char *live_routes(json_object *options, const char *base, GHashTable **routes)
+{
+    json_object *entries = NULL;
+    *routes = NULL;
+    if (!json_object_object_get_ex(options, "staticRoutes", &entries))
+        return NULL;
+    if (!json_object_is_type(entries, json_type_object))
+        return "В liveReload.staticRoutes ожидаются пары «путь на сайте → папка».";
+    if (!json_object_object_length(entries)) return NULL;
+    g_autoptr(GHashTable) map = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    json_object_object_foreach(entries, key, value) {
+        const char *start = key + (*key == '/');
+        size_t n = strlen(start);
+        if (n && start[n-1] == '/') n--;
+        g_autofree char *prefix = g_strndup(start, n);
+        if (!n || strpbrk(prefix, "%?#:\\\r\n") || !g_utf8_validate(prefix,-1,NULL) ||
+            g_hash_table_contains(map, prefix))
+            return "Укажи уникальный путь раздела, например /cluebook/.";
+        g_auto(GStrv) segments = g_strsplit(prefix, "/", -1);
+        for (int i = 0; segments[i]; i++)
+            if (!*segments[i] || *segments[i] == '.' || !strcmp(segments[i], "__swatch"))
+                return "В пути раздела нельзя использовать пустые, скрытые или служебные каталоги.";
+        const char *dir = json_object_is_type(value, json_type_string) ? json_object_get_string(value) : NULL;
+        if (!dir || !*dir || strlen(dir) != (size_t)json_object_get_string_len(value))
+            return "Укажи папку каждого локального раздела.";
+        g_autofree char *folder = g_canonicalize_filename(dir, base);
+        if (!folder || !g_file_test(folder, G_FILE_TEST_IS_DIR))
+            return "Проверь папки локальных разделов. Одна из них не найдена.";
+        g_hash_table_insert(map, g_steal_pointer(&prefix), g_steal_pointer(&folder));
+    }
+    *routes = g_steal_pointer(&map);
+    return NULL;
+}
+
+static void site_redirect(struct evhttp_request *req, const char *uri, size_t size, const char *query)
+{
+    g_autofree char *location = g_strdup_printf("%.*s/%s",(int)size,uri,query ? query : "");
+    evhttp_add_header(evhttp_request_get_output_headers(req),"Location",location);
+    evhttp_send_reply(req,302,"Found",NULL);
+}
+
 static void site_reply(struct live_server *server, struct evhttp_request *req, const char *uri)
 {
     struct evkeyvalq *headers = evhttp_request_get_output_headers(req);
     enum evhttp_cmd_type method = evhttp_request_get_command(req);
-    if (method != EVHTTP_REQ_GET && method != EVHTTP_REQ_HEAD) {
-        evhttp_add_header(headers, "Allow", "GET, HEAD");
-        evhttp_send_error(req, 405, "Method Not Allowed");
-        return;
-    }
     if (!uri || *uri != '/' || uri[1] == '/' || strchr(uri,'\\')) {
         evhttp_send_error(req, 400, NULL);
         return;
@@ -115,12 +152,43 @@ static void site_reply(struct live_server *server, struct evhttp_request *req, c
     const char *query = strchr(uri,'?');
     size_t size = query ? (size_t)(query-uri) : strlen(uri);
     g_autofree char *path = g_uri_unescape_segment(uri+1,uri+size,"/\\");
+    const char *root = server->static_site ? server->upstream : NULL;
+    const char *relative = path;
+    size_t matched = 0;
+    if (path && server->routes) {
+        GHashTableIter it;
+        gpointer key, folder;
+        g_hash_table_iter_init(&it, server->routes);
+        while (g_hash_table_iter_next(&it, &key, &folder)) {
+            size_t n = strlen(key);
+            if (n > matched && !strncmp(path, key, n) && (!path[n] || path[n] == '/')) {
+                root = folder;
+                matched = n;
+            }
+        }
+    }
+    if (!root && path) {
+        proxy(server, req, uri);
+        return;
+    }
+    if (method != EVHTTP_REQ_GET && method != EVHTTP_REQ_HEAD) {
+        evhttp_add_header(headers, "Allow", "GET, HEAD");
+        evhttp_send_error(req, 405, "Method Not Allowed");
+        return;
+    }
     if (!path || !g_utf8_validate(path,-1,NULL) || strpbrk(path,":\\\r\n")) {
         evhttp_send_error(req, 400, NULL);
         return;
     }
+    if (matched) {
+        if (!path[matched]) {
+            site_redirect(req, uri, size, query);
+            return;
+        }
+        relative = path + matched + 1;
+    }
     bool index = uri[size-1] == '/';
-    g_autofree char *target = g_strconcat(path,index ? "index.html" : "",NULL);
+    g_autofree char *target = g_strconcat(relative,index ? "index.html" : "",NULL);
     g_auto(GStrv) parts = g_strsplit(target,"/",-1);
     const char *name = NULL;
     for (int i = 0; parts[i]; i++) {
@@ -146,11 +214,9 @@ static void site_reply(struct live_server *server, struct evhttp_request *req, c
     }
     bool directory = false;
     gint64 length = 0;
-    int fd = site_open(server->upstream,parts,&directory,&length);
+    int fd = site_open(root,parts,&directory,&length);
     if (directory && !index) {
-        g_autofree char *location = g_strdup_printf("%.*s/%s",(int)size,uri,query ? query : "");
-        evhttp_add_header(headers,"Location",location);
-        evhttp_send_reply(req,301,"Moved Permanently",NULL);
+        site_redirect(req, uri, size, query);
         return;
     }
     const char *type = name ? site_type(name) : NULL;

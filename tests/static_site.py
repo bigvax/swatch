@@ -97,5 +97,26 @@ with tempfile.TemporaryDirectory() as folder:
         (root / "main.scss").write_text("body { color: red }")
         with running():
             assert b"changed<script" in request("/")[2]
+        (site / "cluebook-old").write_text("proxy")
+        (site / "cluebook").mkdir()
+        (site / "cluebook/private.txt").write_text("proxy only")
+        (site / "docs/index.html").write_text("<body>local</body>")
+        live["staticRoutes"] = {"/cluebook/":"сайт/docs", "/cluebook/sub/":"сайт"}
+        del settings["targets"]
+        with running():
+            assert b"changed<script" in request("/")[2]
+            assert b"local<script" in request("/cluebook/?a=1")[2]
+            assert request("/cluebook?a=1")[1]["Location"] == "/cluebook/?a=1"
+            assert request("/cluebook-old")[2] == b"proxy"
+            assert request("/cluebook/private.txt")[0] == 404
+            assert request("/cluebook/../index.html")[0] == 404
+            assert request("/cluebook/index.html","POST")[0] == 405
+            assert b"changed<script" in request("/cluebook/sub/")[2]
+            assert b"local<script" in request("/%63luebook/")[2]
+        for path in ["/", "/__swatch/", "/cluebook", "/../oops"]:
+            live["staticRoutes"][path] = "сайт"
+            config.write_text(json.dumps(settings))
+            assert subprocess.run([binary,"--check-config","-c",config]).returncode != 0
+            del live["staticRoutes"][path]
         origin.shutdown()
 print("Static site, Live Reload and proxy OK")
