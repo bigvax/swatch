@@ -16,7 +16,7 @@ TRAY_LIBS ?= $(shell $(PKG_CONFIG) --libs gio-2.0)
 VIEWER_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags Qt6Widgets Qt6Svg)
 VIEWER_LIBS ?= $(shell $(PKG_CONFIG) --libs Qt6Widgets Qt6Svg)
 SWATCH_VERSION := $(shell sed -n '1s/^# Swatch //p' doc/README.md)
-DEB_VERSION ?= $(SWATCH_VERSION)-$(if $(filter 0.3.24,$(SWATCH_VERSION)),5,1)
+DEB_VERSION ?= $(SWATCH_VERSION)-1
 
 ifeq ($(origin JSON_C_LIBS),file)
 CORE_PC += json-c
