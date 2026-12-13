@@ -1,7 +1,6 @@
 name: Swatch 0.3.24 Windows test
 on:
-  push:
-    branches: [test/windows-0.3.24]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
