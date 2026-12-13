@@ -224,16 +224,31 @@ static void desktop_child_done(GPid pid, gint status, gpointer data)
     }
 }
 
-static int desktop_stderr(const char *path)
+// Windows opened from the tray may outlive the watcher. Keep their diagnostics
+// out of both the project history pipe and the service's journal stream.
+static int desktop_stderr(void)
 {
-    int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    g_autofree char *dir = g_build_filename(g_get_user_state_dir(), "swatch", NULL);
+    if (g_mkdir_with_parents(dir, 0700) != 0)
+        return -1;
+    g_autofree char *path = g_build_filename(dir, "desktop.log", NULL);
+    const int flags = O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    int fd = open(path, flags, 0600);
     if (fd < 0)
         return -1;
     struct stat info;
-    if (fstat(fd, &info) == 0 && S_ISREG(info.st_mode))
-        return fd;
-    close(fd);
-    return -1;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() || info.st_nlink != 1) {
+        close(fd);
+        return -1;
+    }
+    if (info.st_size >= 1024 * 1024) {
+        g_autofree char *previous = g_strconcat(path, ".1", NULL);
+        if (rename(path, previous) == 0) {
+            close(fd);
+            fd = open(path, flags | O_EXCL, 0600);
+        }
+    }
+    return fd;
 }
 
 static void launch_application(struct tray *tray, char **args, enum desktop_action action)
@@ -241,15 +256,9 @@ static void launch_application(struct tray *tray, char **args, enum desktop_acti
     g_autoptr(GError) error = NULL;
     GPid pid;
     GSpawnFlags flags = G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_DO_NOT_REAP_CHILD;
-    // A desktop window may outlive Swatch. Do not give it the write end of the history pipe.
-    int error_fd = -1;
-    if (tray->history_path) {
-        error_fd = desktop_stderr(tray->history_path);
-        if (error_fd < 0) {
-            fprintf(stderr, "Swatch: не удалось открыть журнал для ошибок приложения: %s\n", tray->history_path);
-            flags |= G_SPAWN_STDERR_TO_DEV_NULL;
-        }
-    }
+    int error_fd = desktop_stderr();
+    if (error_fd < 0)
+        flags |= G_SPAWN_STDERR_TO_DEV_NULL;
     gboolean spawned = g_spawn_async_with_fds(NULL, args, NULL, flags, NULL, NULL, &pid,
                                                -1, -1, error_fd, &error);
     if (error_fd >= 0)

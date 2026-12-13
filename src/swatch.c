@@ -749,6 +749,8 @@ static long long milliseconds(void)
 struct live_settings {
     const struct build_tasks *tasks;
     char *root, *proxy;
+    bool static_site;
+    GHashTable *routes;
     char **ignored, **outputs;
     size_t ignored_count, output_count;
     json_object *extensions;
@@ -836,7 +838,19 @@ static struct live_settings live_settings(json_object *config, const char *base,
         return live;
     if (!json_object_is_type(options, json_type_object))
         fail("liveReload должен быть объектом или false.");
-    live.proxy = proxy_address(string(options, "proxy"), project);
+    const char *route_error = live_routes(options, base, &live.routes);
+    if (route_error) fail(route_error);
+    live.static_site = json_object_object_get_ex(options, "staticRoot", NULL);
+    if (live.static_site) {
+        const char *site = string(options, "staticRoot");
+        if (json_object_object_get_ex(options, "proxy", NULL))
+            fail("Выбери либо liveReload.proxy, либо liveReload.staticRoot.");
+        live.proxy = site && *site ? realpath(site, NULL) : NULL;
+        if (!live.proxy || !g_file_test(live.proxy, G_FILE_TEST_IS_DIR))
+            fail("Папка сайта liveReload.staticRoot не найдена.");
+    } else {
+        live.proxy = proxy_address(string(options, "proxy"), project);
+    }
     json_object *port = member(options, "port");
     int64_t number = json_object_get_int64(port);
     if (!json_object_is_type(port, json_type_int) || number < 1 || number > 65535)
@@ -892,6 +906,7 @@ static void free_settings(struct live_settings *live)
     free(live->ignored);
     free(live->outputs);
     free(live->root);
+    g_clear_pointer(&live->routes, g_hash_table_unref);
     free(live->proxy);
 }
 
@@ -1117,13 +1132,13 @@ static bool watch(json_object *config, char *directory, const char *project, str
     }
     struct live_server *server = NULL;
     if (live->proxy && watch_tree(&pages, live->root, live, NULL))
-        server = live_start(live->proxy, live->port, live->lan);
+        server = live_start(live->proxy, live->port, live->lan, live->static_site, live->routes);
     if (server) {
         printf("Live reload: http://localhost:%u → %s\n", live->port, live->proxy);
         if (live->lan && !live_lan_available(server))
             fprintf(stderr, "Error: LAN-предпросмотр недоступен. Проверь локальный IPv4-адрес и порт.\n");
     } else if (live->proxy) {
-        const char *message = "Live reload не запущен. Наблюдение за SCSS продолжается.";
+        const char *message = "Live Reload не запущен. Проверь папку наблюдения и порт.";
         fprintf(stderr, "Error: %s\n", message);
         notify_project(config, project, message, true);
         watcher_close(&pages);
@@ -1293,20 +1308,26 @@ static void validate(json_object *config)
         }
     }
     const bool javascript = json_object_object_get_ex(config, "javascript", NULL);
+    json_object *reload = member(config, "liveReload");
+    json_object *routes = member(reload, "staticRoutes");
+    json_object *proxyRoutes = member(reload, "proxyRoutes");
+    const bool static_site = member(reload, "staticRoot") ||
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes)) ||
+        (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     json_object *targets = NULL;
-    if (!json_object_object_get_ex(config, "targets", &targets) && javascript) {
+    if (!json_object_object_get_ex(config, "targets", &targets) && (javascript || static_site)) {
         targets = json_object_new_object();
         json_object_object_add(config, "targets", targets);
     }
     if (!json_object_is_type(targets, json_type_object) ||
-        (!json_object_object_length(targets) && !javascript))
-        fail("Укажи хотя бы одну пару .scss → .css в targets или настрой сборку javascript.");
+        (!json_object_object_length(targets) && !javascript && !static_site))
+        fail("Настрой сборку SCSS, JavaScript или встроенный HTTP-сервер.");
     json_object_object_foreach(targets, input, output) {
         if (!extension(input, ".scss") || !json_object_is_type(output, json_type_string) ||
             !extension(json_object_get_string(output), ".css"))
             fail("В targets ожидаются пути .scss → .css.");
     }
-    if ((json_object_object_length(targets) || member(config, "watch")) &&
+    if ((json_object_object_length(targets) || (!static_site && member(config, "watch"))) &&
         (!string(config, "watch") || !*string(config, "watch")))
         fail("Укажи папку SCSS в watch.");
 }
@@ -1606,7 +1627,11 @@ int main(int argc, char **argv)
         if (once || action == FOREGROUND)
             puts("Autoprefixer включён.");
     }
-    char *root = realpath(string(config, "watch") ?: ".", NULL);
+    const bool static_only = !json_object_object_length(member(config, "targets")) &&
+                             (member(member(config, "liveReload"), "staticRoot") ||
+                              member(member(config, "liveReload"), "staticRoutes") ||
+                              member(member(config, "liveReload"), "proxyRoutes"));
+    char *root = realpath(static_only ? "." : (string(config, "watch") ?: "."), NULL);
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))
         fail("Папка watch не найдена или недоступна.");

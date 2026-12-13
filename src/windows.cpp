@@ -52,6 +52,8 @@ bool under(const QString &path, const QString &directory)
 
 struct LiveSettings {
     QByteArray upstream;
+    bool staticSite = false;
+    std::shared_ptr<GHashTable> routes;
     unsigned port = 0;
     QString root;
     QSet<QString> extensions, outputs;
@@ -129,17 +131,34 @@ bool readLiveSettings(json_object *options, Project &project, QString &error)
         return false;
     }
     live.lan = json_object_get_boolean(lan);
-    const auto url = sourceSiteUrl(stringValue(member(options, "proxy")), project.name);
-    if (url.isEmpty()) {
-        error = "Укажи исходный адрес сайта HTTP или HTTPS без параметров запроса.";
+    GHashTable *routes = nullptr;
+    if (const char *problem = live_routes(options, project.directory.toUtf8().constData(), &routes)) {
+        error = QString::fromUtf8(problem);
         return false;
     }
-    if (url.scheme() == "http" && url.port(80) == number &&
-        (url.host() == "localhost" || url.host() == "127.0.0.1")) {
-        error = "Исходному сайту и Live Reload нужны разные порты.";
-        return false;
+    if (routes) live.routes.reset(routes, g_hash_table_unref);
+    live.staticSite = json_object_object_get_ex(options, "staticRoot", nullptr);
+    if (live.staticSite) {
+        const QString site = stringValue(member(options, "staticRoot"));
+        const QFileInfo folder(absolutePath(project.directory, site));
+        if (site.isEmpty() || !folder.isDir() || json_object_object_get_ex(options, "proxy", nullptr)) {
+            error = "Выбери существующую папку сайта и убери liveReload.proxy.";
+            return false;
+        }
+        live.upstream = folder.canonicalFilePath().toUtf8();
+    } else {
+        const auto url = sourceSiteUrl(stringValue(member(options, "proxy")), project.name);
+        if (url.isEmpty()) {
+            error = "Укажи исходный адрес сайта HTTP или HTTPS без параметров запроса.";
+            return false;
+        }
+        if (url.scheme() == "http" && url.port(80) == number &&
+            (url.host() == "localhost" || url.host() == "127.0.0.1")) {
+            error = "Исходному сайту и Live Reload нужны разные порты.";
+            return false;
+        }
+        live.upstream = url.toEncoded(QUrl::StripTrailingSlash);
     }
-    live.upstream = url.toEncoded(QUrl::StripTrailingSlash);
     const QString watch = stringValue(member(options, "watch"));
     live.root = QFileInfo(absolutePath(project.directory, watch)).canonicalFilePath();
     if (watch.isEmpty() || !QFileInfo(live.root).isDir()) {
@@ -242,16 +261,21 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
     data.javascript = json_object_object_get_ex(config.get(), "javascript", nullptr);
+    auto *routes = member(field("liveReload"), "staticRoutes");
+    json_object *proxyRoutes = member(field("liveReload"), "proxyRoutes");
+    const bool staticSite = member(field("liveReload"), "staticRoot") ||
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes)) ||
+        (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     auto *entries = field("targets");
     const Json empty(json_object_new_object(), json_object_put);
-    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && data.javascript)
+    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.javascript || staticSite))
         entries = empty.get();
     if (!json_object_is_type(entries, json_type_object) ||
-        (!json_object_object_length(entries) && !data.javascript)) {
-        error = "Укажи хотя бы одну пару .scss → .css или настрой сборку javascript.";
+        (!json_object_object_length(entries) && !data.javascript && !staticSite)) {
+        error = "Настрой сборку SCSS, JavaScript или встроенный HTTP-сервер.";
         return false;
     }
-    if (json_object_object_length(entries) || field("watch")) {
+    if (json_object_object_length(entries) || (!staticSite && field("watch"))) {
         const QString watch = stringValue(field("watch"));
         data.watch = QFileInfo(absolutePath(data.directory, watch)).canonicalFilePath();
         if (watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
@@ -877,7 +901,7 @@ private:
     {
         if (preview || project.live.upstream.isEmpty())
             return;
-        preview = live_start(project.live.upstream.constData(), project.live.port, project.live.lan);
+        preview = live_start(project.live.upstream.constData(), project.live.port, project.live.lan, project.live.staticSite, project.live.routes.get());
         if (preview) {
             log("Live Reload: " + browserAddress() + " → " + QString::fromUtf8(project.live.upstream));
             if (project.live.lan && !live_lan_available(preview))
@@ -1137,7 +1161,8 @@ private:
             reportError(error);
             return;
         }
-        if (project.live.upstream != updated.live.upstream || project.live.port != updated.live.port)
+        if (project.live.routes || updated.live.routes || project.live.upstream != updated.live.upstream || project.live.port != updated.live.port ||
+            project.live.staticSite != updated.live.staticSite || project.live.lan != updated.live.lan)
             stopPreview();
         pagePending = false;
         pageChanges.clear();

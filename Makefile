@@ -16,7 +16,7 @@ TRAY_LIBS ?= $(shell $(PKG_CONFIG) --libs gio-2.0)
 VIEWER_CFLAGS ?= $(shell $(PKG_CONFIG) --cflags Qt6Widgets Qt6Svg)
 VIEWER_LIBS ?= $(shell $(PKG_CONFIG) --libs Qt6Widgets Qt6Svg)
 SWATCH_VERSION := $(shell sed -n '1s/^# Swatch //p' doc/README.md)
-DEB_VERSION ?= $(SWATCH_VERSION)-1
+DEB_VERSION ?= $(SWATCH_VERSION)-$(if $(filter 0.3.24,$(SWATCH_VERSION)),5,1)
 
 ifeq ($(origin JSON_C_LIBS),file)
 CORE_PC += json-c
@@ -40,7 +40,7 @@ define check-pc
 endef
 
 SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c src/build_tasks.c
-HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/build_tasks.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
+HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/static_site.h src/lightning.h src/lightningcss.h src/css_format.h src/build_tasks.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
 ICONS := $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/*.png src/icons/breeze/*/*.svg))

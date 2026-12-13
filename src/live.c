@@ -38,6 +38,7 @@ struct subscription {
 struct transfer {
     struct live_server *server;
     struct evhttp_request *request;
+    const char *origin, *upstream;
     CURL *easy;
     struct curl_slist *headers;
     struct evkeyvalq response;
@@ -59,10 +60,11 @@ struct live_server {
     struct event *wake, *timer, *heartbeat;
     CURLM *multi;
     char *upstream, *origin;
+    GHashTable *routes;
     unsigned port;
     evutil_socket_t signal[2];
     GThread *thread;
-    bool curl_initialized;
+    bool curl_initialized, static_site;
     atomic_int pending;
     _Atomic(char *) error;
     uint64_t revision, first_revision, last_page;
@@ -326,12 +328,12 @@ static void response_headers(struct transfer *transfer, bool changes_body)
             (fresh && (!strcasecmp(name, "Cache-Control") || !strcasecmp(name, "Expires") ||
                        !strcasecmp(name, "ETag") || !strcasecmp(name, "Last-Modified"))))
             continue;
-        if (!strcasecmp(name, "Location") && origin_prefix(value, transfer->server->origin)) {
+        if (!strcasecmp(name, "Location") && origin_prefix(value, transfer->origin)) {
             char *location;
             const char *host = evhttp_find_header(evhttp_request_get_input_headers(transfer->request), "Host");
-            const char *target = value + strlen(transfer->server->origin);
-            if (origin_prefix(value, transfer->server->upstream))
-                target = value + strlen(transfer->server->upstream);
+            const char *target = value + strlen(transfer->origin);
+            if (origin_prefix(value, transfer->upstream))
+                target = value + strlen(transfer->upstream);
             if (asprintf(&location, "http://%s%s%s", host,
                          *target == '/' ? "" : "/", target) >= 0) {
                 evhttp_add_header(out, name, location);
@@ -503,7 +505,7 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
                             origin_prefix(value, localhost) ? localhost : NULL;
         if (local && (!strcasecmp(name, "Origin") || !strcasecmp(name, "Referer"))) {
             char *rewritten;
-            if (asprintf(&rewritten, "%s%s", transfer->server->origin, value + strlen(local)) < 0)
+            if (asprintf(&rewritten, "%s%s", transfer->origin, value + strlen(local)) < 0)
                 return false;
             bool ok = add_header(transfer, name, rewritten);
             free(rewritten);
@@ -515,7 +517,7 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
     return !transfer->fresh || add_header(transfer, "Cache-Control", "no-cache");
 }
 
-static void proxy(struct live_server *server, struct evhttp_request *request, const char *uri)
+static void proxy(struct live_server *server, struct evhttp_request *request, const char *uri, const char *route_origin)
 {
     if (!uri || uri[0] != '/' || !strncmp(uri, "//", 2)) {
         evhttp_send_error(request, 400, NULL);
@@ -527,6 +529,9 @@ static void proxy(struct live_server *server, struct evhttp_request *request, co
         return;
     }
     transfer->server = server;
+    // Each transfer keeps its own destination, including for redirects and Origin.
+    transfer->origin = route_origin ? route_origin : server->origin;
+    transfer->upstream = route_origin ? route_origin : server->upstream;
     transfer->request = request;
     transfer->revision = server->revision;
     transfer->easy = curl_easy_init();
@@ -536,7 +541,7 @@ static void proxy(struct live_server *server, struct evhttp_request *request, co
     transfer->link = g_queue_peek_head_link(&server->transfers);
     char *url = NULL;
     if (!transfer->easy || !transfer->body ||
-        asprintf(&url, "%s%s", server->upstream, uri) < 0 || !forward_headers(transfer, uri))
+        asprintf(&url, "%s%s", transfer->upstream, uri) < 0 || !forward_headers(transfer, uri))
         goto error;
     CURL *easy = transfer->easy;
     curl_easy_setopt(easy, CURLOPT_URL, url);
@@ -616,6 +621,8 @@ static bool allowed_host(struct live_server *server, struct evhttp_request *requ
     return false;
 }
 
+#include "static_site.h"
+
 static void incoming(struct evhttp_request *request, void *argument)
 {
     struct live_server *server = argument;
@@ -626,7 +633,8 @@ static void incoming(struct evhttp_request *request, void *argument)
     const char *uri = evhttp_request_get_uri(request);
     enum evhttp_cmd_type method = evhttp_request_get_command(request);
     if (!uri || strncmp(uri, LIVE_PATH, sizeof LIVE_PATH - 1) != 0) {
-        proxy(server, request, uri);
+        if (server->static_site || server->routes) site_reply(server, request, uri);
+        else proxy(server, request, uri, NULL);
         return;
     }
     if (method == EVHTTP_REQ_GET && !strcmp(uri, LIVE_PATH "client.js")) {
@@ -683,6 +691,7 @@ static void destroy(struct live_server *server)
     if (server->lan)
         g_array_unref(server->lan);
     g_free(server->origin);
+    g_clear_pointer(&server->routes, g_hash_table_unref);
     free(server->upstream);
     free(server);
 }
@@ -714,7 +723,7 @@ bool live_lan_available(const struct live_server *server)
     return server && server->lan && server->lan->len > 0;
 }
 
-struct live_server *live_start(const char *upstream, unsigned port, bool lan)
+struct live_server *live_start(const char *upstream, unsigned port, bool lan, bool static_site, GHashTable *routes)
 {
     struct live_server *server = calloc(1, sizeof *server);
     if (!server)
@@ -730,7 +739,9 @@ struct live_server *live_start(const char *upstream, unsigned port, bool lan)
     server->revision = ((uint64_t)random << 24) | 1;
     server->first_revision = server->revision;
     server->upstream = strdup(upstream);
-    const char *path = strchr(strstr(upstream, "://") + 3, '/');
+    server->static_site = static_site;
+    server->routes = routes ? g_hash_table_ref(routes) : NULL;
+    const char *path = static_site ? NULL : strchr(strstr(upstream, "://") + 3, '/');
     server->origin = path ? g_strndup(upstream, (size_t)(path - upstream)) : g_strdup(upstream);
     server->port = port;
     if (!server->upstream || evutil_socketpair(AF_UNIX, SOCK_STREAM, 0, server->signal) < 0 ||
