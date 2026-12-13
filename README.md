@@ -1,5 +1,5 @@
 <p align="center">
-	<img src="./doc/title.svg" alt="Описание">
+	<img src="./doc/title.svg?v=2" alt="Site Watch — сборка SCSS и Live Reload для локальных проектов">
 </p>
 
 # Swatch
