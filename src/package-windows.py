@@ -100,6 +100,7 @@ def main():
                         ignore=shutil.ignore_patterns(".bin", ".package-lock.json"))
         shutil.copy2(args.autoprefixer / "runner.cjs", autoprefixer)
         shutil.copy2(args.autoprefixer / "javascript.cjs", autoprefixer)
+        shutil.copy2(args.autoprefixer / "images.cjs", autoprefixer)
         shutil.copy2(node, autoprefixer)
         (runtime / "dart-sass/src").mkdir(parents=True)
         for name in ("dart.exe", "sass.snapshot", "LICENSE"):
@@ -113,7 +114,7 @@ def main():
         shutil.copy2(repo / "doc/WINDOWS.md", package / "README-Windows.md")
         help_dir = runtime / "doc"
         help_dir.mkdir(exist_ok=True)
-        for name in ["help.md", *(f"help-{i}.png" for i in range(5))]:
+        for name in ["help.md", *(f"help-{i}.png" for i in range(6))]:
             shutil.copy2(repo / "doc" / name, help_dir / name)
         licenses = package / "licenses"
         shutil.copytree(args.qt / "share/licenses", licenses)

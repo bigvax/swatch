@@ -1,17 +1,23 @@
-# Swatch 0.3.25
+# Swatch 0.3.26
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.25](https://github.com/bigvax/swatch/releases/tag/v0.3.25) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.26](https://github.com/bigvax/swatch/releases/tag/v0.3.26) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
+
+## Изображения
+
+На вкладке [«Изображения»](help.md#изображения) выбери разные папки для исходников и результатов.
+Для ручного запуска используй `swatch --task images`. Обработка через Sharp и libvips работает локально.
+Пока раздел `images` отсутствует в конфигурации, Swatch не обрабатывает картинки.
 
 ## Windows x64
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.25/swatch-0.3.25-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.25/swatch-0.3.25-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.26/swatch-0.3.26-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.26/swatch-0.3.26-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -116,7 +122,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.25-1_amd64.deb
+sudo apt install ./swatch-site_0.3.26-1_amd64.deb
 /usr/bin/swatch --help
 ```
 

@@ -362,7 +362,7 @@ static const struct {
     [OPT_STOP] = {"-x", "--stop", NULL, "Остановить фоновый проект и закрыть трей.", STOP},
     [OPT_RESTART] = {"-r", "--restart", NULL, "Перезапустить фоновый проект или запустить остановленный.", RESTART},
     [OPT_LOGS] = {"-l", "--logs", NULL, "Показать последние 50 строк журнала фонового проекта.", LOGS},
-    [OPT_ONCE] = {"-o", "--once", NULL, "Собрать CSS и JavaScript один раз и завершить работу."},
+    [OPT_ONCE] = {"-o", "--once", NULL, "Собрать CSS, JavaScript и изображения один раз и завершить работу."},
     [OPT_CONFIG] = {"-c", "--config", "ПУТЬ", "Использовать конфиг по указанному пути."},
     [OPT_SETTINGS] = {NULL, "--settings", NULL, "Открыть форму настроек проекта.", SETTINGS},
     [OPT_NEW_PROJECT] = {NULL, "--new-project", NULL, "Открыть мастер создания проекта.", NEW_PROJECT},
@@ -1146,7 +1146,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     tray_update(tray, true, server != NULL);
     if (watches_scss)
         printf("Слежу за SCSS в %s\n", directory);
-    build_tasks_schedule_javascript(tasks);
+    build_tasks_schedule_builtin(tasks);
     bool reload_css = watches_scss && server && reload_after_build(live);
     const char *php_log = string(config, "phpErrorLog");
     struct php_log_watch php_watch;
@@ -1307,7 +1307,7 @@ static void validate(json_object *config)
                 fail("silenceDeprecations должен быть массивом строк.");
         }
     }
-    const bool javascript = json_object_object_get_ex(config, "javascript", NULL);
+    const bool builtin = member(config, "javascript") || member(config, "images");
     json_object *reload = member(config, "liveReload");
     json_object *routes = member(reload, "staticRoutes");
     json_object *proxyRoutes = member(reload, "proxyRoutes");
@@ -1315,13 +1315,13 @@ static void validate(json_object *config)
         (json_object_is_type(routes, json_type_object) && json_object_object_length(routes)) ||
         (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     json_object *targets = NULL;
-    if (!json_object_object_get_ex(config, "targets", &targets) && (javascript || static_site)) {
+    if (!json_object_object_get_ex(config, "targets", &targets) && (builtin || static_site)) {
         targets = json_object_new_object();
         json_object_object_add(config, "targets", targets);
     }
     if (!json_object_is_type(targets, json_type_object) ||
-        (!json_object_object_length(targets) && !javascript && !static_site))
-        fail("Настрой сборку SCSS, JavaScript или встроенный HTTP-сервер.");
+        (!json_object_object_length(targets) && !builtin && !static_site))
+        fail("Настрой сборку SCSS, JavaScript, изображения или встроенный HTTP-сервер.");
     json_object_object_foreach(targets, input, output) {
         if (!extension(input, ".scss") || !json_object_is_type(output, json_type_string) ||
             !extension(json_object_get_string(output), ".css"))
@@ -1394,7 +1394,7 @@ static void show_help(void)
          "Если пользовательского списка нет, Swatch читает список рядом с исполняемым файлом.\n"
          "Без имени проекта и без -c Swatch читает swatch.json из текущего каталога.\n"
          "При -i без КАТАЛОГА конфиг создаётся в текущем каталоге.\n"
-         "При обычном запуске Swatch собирает настроенные CSS и JavaScript и следит за изменениями файлов до Ctrl+C.\n"
+         "При обычном запуске Swatch собирает настроенные CSS, JavaScript и изображения и следит за изменениями файлов до Ctrl+C.\n"
          "Настройка liveReload в конфиге включает автообновление страницы в браузере.");
 }
 
@@ -1653,11 +1653,11 @@ int main(int argc, char **argv)
     } else if (once) {
         bool ok = build(config, project, NULL, false);
         int js = 0;
-        if (member(config, "javascript") && !stopped) {
+        if ((member(config, "javascript") || member(config, "images")) && !stopped) {
             struct history history = {0};
             g_autofree char *unit = project_unit(absolute);
             history_start(&history, unit);
-            js = build_tasks_run_javascript(tasks, task_log, NULL, task_cancelled);
+            js = build_tasks_run_builtin(tasks, task_log, NULL, task_cancelled);
             history_stop(&history);
         }
         result = ok && !js ? EXIT_SUCCESS : EXIT_FAILURE;

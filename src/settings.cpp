@@ -483,6 +483,7 @@ void showAbout()
         {"Qt\u00a0" + QLibraryInfo::version().toString(), "окна настроек, справки и\u00a0журнала."},
         {"GLib, libevent, libcurl и\u00a0json-c", "обработка событий, HTTP и\u00a0конфигурации."},
         {"QR Code Generator", "QR-коды для предпросмотра в локальной сети."},
+        {"Sharp и libvips", "обработка изображений и создание миниатюр."},
         {"KDE\u00a0Breeze", "часть значков интерфейса."}
     };
     QString softwareHtml = QStringLiteral("<table width='100%' cellspacing='8' cellpadding='0'>");
@@ -534,9 +535,11 @@ void showAbout()
             }
         }
     }
+    addLicense("libvips", runtime.filePath("autoprefixer/node_modules/@img/sharp-libvips-linux-x64/README.md"));
+    addLicense("libvips", runtime.filePath("autoprefixer/node_modules/@img/sharp-win32-x64/README.md"));
     addLicense("Node.js", runtime.filePath("autoprefixer/Node.js-LICENSE.txt"));
     addLicense("Node.js", runtime.filePath("../licenses/Node.js-LICENSE.txt"));
-    for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist")})
+    for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist"), QString("sharp")})
         addLicense(component, runtime.filePath("autoprefixer/node_modules/" + component + "/LICENSE"));
     addLicense("Qt\u00a0Base (LGPL\u00a03.0)", runtime.filePath("../licenses/qt6-base/LGPL-3.0-only.txt"));
     const auto updateLicense = [licenseChoice, licenseText] {
@@ -948,6 +951,7 @@ public:
         browsers->setMaximumHeight(60);
         autoBrowsers->setMaximumHeight(60);
         addJavaScript(postPage->addSection("JavaScript", 0), member(config, "javascript"));
+        addImages(page(tabs, "Изображения", "folder-open"), member(config, "images"));
         addTasks(postPage->addSection("Задачи сборки", 1), member(config, "tasks"));
 
         auto *hint = new QLabel(creating ? "После создания проект появится в списке Swatch."
@@ -1148,6 +1152,130 @@ private:
         return field;
     }
 
+    void addImagePermissions(QFormLayout *fields, json_object *options)
+    {
+        auto *hint = new QLabel("<b>Дополнительные форматы</b><br>Отметь папки, для которых разрешены копии в другом формате. Разрешение не распространяется на подпапки.");
+        hint->setWordWrap(true);
+        fields->addRow(hint);
+        imageRules = new QTableWidget(0, 3);
+        imageRules->setHorizontalHeaderLabels({"Разрешить", "Папка в проекте", "Формат копии"});
+        imageRules->verticalHeader()->hide();
+        imageRules->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        imageRules->setColumnWidth(0, 100);
+        imageRules->setColumnWidth(2, 195);
+        imageRules->setSelectionBehavior(QAbstractItemView::SelectRows);
+        imageRules->setSelectionMode(QAbstractItemView::SingleSelection);
+        imageRules->setFixedHeight(imageRules->horizontalHeader()->sizeHint().height() +
+                                   2 * imageRules->verticalHeader()->defaultSectionSize() + 5);
+        fields->addRow(imageRules);
+        const auto append = [this](const QString &folder, const QString &format) {
+            int row = imageRules->rowCount();
+            imageRules->insertRow(row);
+            auto *item = new QTableWidgetItem(folder);
+            item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+            imageRules->setItem(row, 1, item);
+            auto *allow = new QCheckBox;
+            allow->setStyleSheet("QCheckBox { padding-left: 40px; }");
+            allow->setAccessibleName("Разрешить конвертацию в папке " + folder);
+            auto *mode = new QComboBox;
+            mode->addItem("WebP", "webp");
+            mode->addItem("WebP без потерь", "webp-lossless");
+            mode->addItem("AVIF", "avif");
+            const int index = mode->findData(format);
+            mode->setCurrentIndex(qMax(0, index));
+            allow->setChecked(index >= 0);
+            mode->setEnabled(allow->isChecked());
+            connect(allow, &QCheckBox::toggled, mode, &QWidget::setEnabled);
+            imageRules->setCellWidget(row, 0, allow);
+            imageRules->setCellWidget(row, 2, mode);
+        };
+        auto *rules = member(options, "convertFolders");
+        if (json_object_is_type(rules, json_type_object)) {
+            json_object_object_foreach(rules, path, value) {
+                append(QString::fromUtf8(path), stringValue(value));
+            }
+        }
+        auto *buttons = new QHBoxLayout;
+        auto *add = new QPushButton(breezeIcon("folder-open"), "Добавить папку…");
+        auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
+        buttons->addWidget(add);
+        buttons->addWidget(remove);
+        buttons->addStretch();
+        fields->addRow(buttons);
+        remove->setEnabled(false);
+        connect(imageRules, &QTableWidget::currentCellChanged, this, [remove](int row) {
+            remove->setEnabled(row >= 0);
+        });
+        connect(remove, &QPushButton::clicked, this, [this] { imageRules->removeRow(imageRules->currentRow()); });
+        connect(add, &QPushButton::clicked, this, [this, append] {
+            const QDir base = projectDirectory();
+            const QDir source(base.absoluteFilePath(QDir::fromNativeSeparators(imageInput->text().trimmed())));
+            const auto path = QFileDialog::getExistingDirectory(this, "Выбери папку с исходными изображениями", source.absolutePath());
+            if (path.isEmpty()) return;
+            const QString relative = source.relativeFilePath(path);
+            if (relative == ".." || relative.startsWith("../") || QDir::isAbsolutePath(relative)) {
+                showError("Выбери исходную папку или одну из её подпапок.");
+                return;
+            }
+            const QString folder = base.relativeFilePath(path);
+            int row = 0;
+            while (row < imageRules->rowCount() && imageRules->item(row, 1)->text() != folder) ++row;
+            if (row == imageRules->rowCount()) append(folder, {});
+            imageRules->setCurrentCell(row, 1);
+        });
+        for (auto *field : {projectRoot, imageInput})
+            connect(field, &QLineEdit::textChanged, this, [this] { imageRules->setRowCount(0); });
+    }
+
+    void addImages(QFormLayout *form, json_object *options)
+    {
+        imagesEnabled = checkbox(form, "Обрабатывать изображения", options != nullptr);
+        auto *body = new QWidget;
+        auto *fields = new QFormLayout(body);
+        fields->setContentsMargins(0, 0, 0, 0);
+        fields->setVerticalSpacing(7);
+        form->addRow(body);
+        connect(imagesEnabled, &QCheckBox::toggled, body, &QWidget::setEnabled);
+        body->setEnabled(imagesEnabled->isChecked());
+        auto note = [fields](const QString &text) {
+            auto *label = new QLabel(text);
+            label->setWordWrap(true);
+            fields->addRow(label);
+        };
+        note("Оптимизированные файлы сохраняют имена и расширения. Оригиналы остаются в исходной папке.");
+        imageInput = directoryField(fields, "Исходная папка", stringValue(member(options, "input"), "images"));
+        imageOutput = directoryField(fields, "Папка результата", stringValue(member(options, "output"), "www/img"));
+        auto spin = [options, fields](QString label, const char *key, int fallback, QString zero) {
+            auto *field = new QSpinBox;
+            field->setRange(zero.isEmpty() ? 1 : 0, zero.isEmpty() ? 100 : 16384);
+            field->setSuffix(zero.isEmpty() ? " %" : " пикс.");
+            field->setSpecialValueText(zero);
+            field->setValue(member(options, key) ? json_object_get_int(member(options, key)) : fallback);
+            field->setMinimumWidth(160);
+            fields->addRow(label, field);
+            return field;
+        };
+        imageQuality = spin("Качество", "quality", 82, {});
+        imageWidth = spin("Максимальная ширина", "width", 0, "Без ограничения");
+        imageHeight = spin("Максимальная высота", "height", 0, "Без ограничения");
+        note("Пропорции сохраняются. Маленькие изображения не увеличиваются.");
+        imageThumb = spin("Миниатюра", "thumbnail", 0, "Не создавать");
+        note("Размер миниатюры задаётся по длинной стороне. К имени файла добавляется суффикс «-thumb».");
+        imageExclude = listField(fields, "Исключённые пути", listText(member(options, "exclude")));
+        imageExclude->setMaximumHeight(55);
+        imageExclude->setPlaceholderText("Относительно исходной папки, по одному пути на строку");
+        addImagePermissions(fields, options);
+        auto *cleanup = member(options, "removeStale");
+        removeStale = checkbox(fields, "Удалять устаревшие копии и миниатюры после успешной обработки",
+                               json_object_is_type(cleanup, json_type_boolean) && json_object_get_boolean(cleanup));
+        note("Только файлы Swatch без ручных правок. Ссылки в БД, PHP, Smarty и JavaScript не проверяются.");
+        for (auto *field : {projectRoot, imageInput, imageOutput})
+            connect(field, &QLineEdit::textChanged, this, [this] { removeStale->setChecked(false); });
+        imageWatch = checkbox(fields, "Обрабатывать при запуске и изменении файлов",
+                              !member(options, "watch") || json_object_get_boolean(member(options, "watch")));
+        note("Для разовой обработки выполни <code>swatch --task images</code> в папке проекта.");
+    }
+
     void addJavaScript(QFormLayout *form, json_object *js)
     {
         jsEnabled = checkbox(form, "Собирать JavaScript через esbuild", js != nullptr);
@@ -1248,6 +1376,10 @@ private:
         connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &editor, [&] {
             const QString key = title->text();
+            if (key == "images" && imagesEnabled->isChecked()) {
+                QMessageBox::warning(&editor, "Задача сборки", "Имя images занято обработкой изображений.");
+                return;
+            }
             if (key.trimmed().isEmpty() || (key == "javascript" && jsEnabled->isChecked())) {
                 QMessageBox::warning(&editor, "Задача сборки", "Укажи имя задачи. Имя javascript занято при включённой сборке JS.");
                 return;
@@ -1382,6 +1514,29 @@ private:
         json_object_object_add(obj, "tray", json_object_new_boolean(tray->isChecked()));
         json_object_object_add(obj, "silenceDeprecations", jsonList(warnings));
 
+        if (imagesEnabled->isChecked()) {
+            auto *images = json_object_new_object();
+            json_object_object_add(images, "input", jsonString(QDir::fromNativeSeparators(imageInput->text().trimmed())));
+            json_object_object_add(images, "output", jsonString(QDir::fromNativeSeparators(imageOutput->text().trimmed())));
+            auto *rules = json_object_new_object();
+            for (int row = 0; row < imageRules->rowCount(); ++row) {
+                const auto *allow = qobject_cast<QCheckBox *>(imageRules->cellWidget(row, 0));
+                auto *mode = qobject_cast<QComboBox *>(imageRules->cellWidget(row, 2));
+                json_object_object_add(rules, imageRules->item(row, 1)->text().toUtf8().constData(),
+                                       jsonString(allow->isChecked() ? mode->currentData().toString() : "original"));
+            }
+            json_object_object_add(images, "convertFolders", rules);
+            json_object_object_add(images, "quality", json_object_new_int(imageQuality->value()));
+            json_object_object_add(images, "width", json_object_new_int(imageWidth->value()));
+            json_object_object_add(images, "height", json_object_new_int(imageHeight->value()));
+            json_object_object_add(images, "thumbnail", json_object_new_int(imageThumb->value()));
+            json_object_object_add(images, "exclude", jsonList(imageExclude));
+            json_object_object_add(images, "removeStale", json_object_new_boolean(removeStale->isChecked()));
+            json_object_object_add(images, "watch", json_object_new_boolean(imageWatch->isChecked()));
+            json_object_object_add(obj, "images", images);
+        } else {
+            json_object_object_add(obj, "images", json_object_new_boolean(false));
+        }
         if (jsEnabled->isChecked()) {
             auto *js = json_object_new_object();
             json_object_object_add(js, "entry", jsonString(jsEntry->text()));
@@ -1531,15 +1686,16 @@ private:
             if (json_object_equal(value, before))
                 continue;
             auto *previous = member(config.get(), key);
-            if (qstrcmp(key, "watch") == 0 && watch->text().isEmpty() && !targets->rowCount() && jsEnabled->isChecked()) {
+            if (qstrcmp(key, "watch") == 0 && watch->text().isEmpty() && !targets->rowCount() && (jsEnabled->isChecked() || imagesEnabled->isChecked())) {
                 json_object_object_del(config.get(), key);
                 continue;
             }
-            if (qstrcmp(key, "javascript") == 0 && !jsEnabled->isChecked()) {
+            if ((qstrcmp(key, "images") == 0 && !imagesEnabled->isChecked()) ||
+                (qstrcmp(key, "javascript") == 0 && !jsEnabled->isChecked())) {
                 json_object_object_del(config.get(), key);
                 continue;
             }
-            if ((qstrcmp(key, "javascript") == 0 || qstrcmp(key, "liveReload") == 0 ||
+            if ((qstrcmp(key, "images") == 0 || qstrcmp(key, "javascript") == 0 || qstrcmp(key, "liveReload") == 0 ||
                  qstrcmp(key, "lightningCss") == 0 || qstrcmp(key, "autoprefixer") == 0)
                 && json_object_is_type(value, json_type_object)
                 && json_object_is_type(previous, json_type_object)) {
@@ -1547,6 +1703,7 @@ private:
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
+                if (qstrcmp(key, "images") == 0) json_object_object_del(previous, "format");
                 if (qstrcmp(key, "liveReload") == 0) {
                     json_object_object_del(previous, member(value, "staticRoot") ? "proxy" : "staticRoot");
                     for (const char *kind : {"staticRoutes", "proxyRoutes"})
@@ -1623,6 +1780,11 @@ private:
     QLineEdit *siteRoot;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QLineEdit *jsEntry, *jsOutput;
+    QCheckBox *imagesEnabled, *imageWatch, *removeStale;
+    QLineEdit *imageInput, *imageOutput;
+    QTableWidget *imageRules;
+    QSpinBox *imageQuality, *imageWidth, *imageHeight, *imageThumb;
+    QPlainTextEdit *imageExclude;
     QCheckBox *jsEnabled, *jsMinify, *jsMap;
     QComboBox *jsMode;
     QPlainTextEdit *jsPaths;

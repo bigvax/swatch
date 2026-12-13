@@ -44,7 +44,7 @@ HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
 ICONS := $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/*.png src/icons/breeze/*/*.svg))
-ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs build/autoprefixer/javascript.cjs $(ICONS)
+ASSETS := build/projects.json build/swatch.default.json build/autoprefixer/runner.cjs build/autoprefixer/javascript.cjs build/autoprefixer/images.cjs $(ICONS)
 ICON_HEADERS := src/breeze_icons.h src/breeze_svg.h
 LEGACY_ICONS := build/icons/about.png $(addprefix build/icons/,swatch.png swatch-s.png swatch.argb swatch-s.argb play.png stop.png globe.png log.png ok.png refresh.png configure.png application-exit.png application-exit.svg data-information.png data-error.png)
 LEGACY_ICONS += $(addprefix build/icons/,play.svg stop.svg globe.svg log.svg refresh.svg configure.svg exit.svg data-information.svg data-error.svg data-success.svg help-about.svg help-about.png data-help.svg data-help.png)
@@ -61,7 +61,7 @@ tarball: all linux-autoprefixer-runtime
 
 swatch: build/swatch remove-legacy-icons
 
-autoprefixer-runtime: build/autoprefixer/runner.cjs build/autoprefixer/javascript.cjs build/autoprefixer/modules.files
+autoprefixer-runtime: build/autoprefixer/runner.cjs build/autoprefixer/javascript.cjs build/autoprefixer/images.cjs build/autoprefixer/modules.files
 
 linux-autoprefixer-runtime: autoprefixer-runtime
 	@test -n "$(LINUX_NODE)" && test -x "$(LINUX_NODE)/bin/node" && test -r "$(LINUX_NODE)/LICENSE" || \

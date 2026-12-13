@@ -88,7 +88,7 @@ struct Project {
     QStringList warnings;
     QList<Target> targets;
     LiveSettings live;
-    bool javascript = false;
+    bool builtin = false;
     std::unique_ptr<build_tasks, decltype(&build_tasks_free)> tasks{nullptr, build_tasks_free};
 };
 
@@ -260,7 +260,7 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         return false;
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
-    data.javascript = json_object_object_get_ex(config.get(), "javascript", nullptr);
+    data.builtin = field("javascript") || field("images");
     auto *routes = member(field("liveReload"), "staticRoutes");
     json_object *proxyRoutes = member(field("liveReload"), "proxyRoutes");
     const bool staticSite = member(field("liveReload"), "staticRoot") ||
@@ -268,11 +268,11 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     auto *entries = field("targets");
     const Json empty(json_object_new_object(), json_object_put);
-    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.javascript || staticSite))
+    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.builtin || staticSite))
         entries = empty.get();
     if (!json_object_is_type(entries, json_type_object) ||
-        (!json_object_object_length(entries) && !data.javascript && !staticSite)) {
-        error = "Настрой сборку SCSS, JavaScript или встроенный HTTP-сервер.";
+        (!json_object_object_length(entries) && !data.builtin && !staticSite)) {
+        error = "Настрой сборку SCSS, JavaScript, изображения или встроенный HTTP-сервер.";
         return false;
     }
     if (json_object_object_length(entries) || (!staticSite && field("watch"))) {
@@ -1147,7 +1147,7 @@ private:
         startPreview();
         updateTray();
         checkChanges(false, true);
-        build_tasks_schedule_javascript(project.tasks.get());
+        build_tasks_schedule_builtin(project.tasks.get());
         if (build_tasks_pending(project.tasks.get()))
             taskTimer.start();
         build();
@@ -1235,7 +1235,7 @@ int main(int argc, char **argv)
         {{"i","init"}, "Создать проект."},
         {"use-existing", "Добавить проект с существующим swatch.json. Используется с --init."},
         {"replace-config", "Заменить swatch.json с резервной копией. Используется с --init --config.", "sha256"},
-        {{"o","once"}, "Собрать CSS и JavaScript один раз."},
+        {{"o","once"}, "Собрать CSS, JavaScript и изображения один раз."},
         {"task", "Запустить пользовательскую задачу сборки.", "имя"},
         {"check-config", "Проверить настройки."},
         {"project-dir", "Каталог проекта для проверки временного файла настроек.", "directory"},
@@ -1347,7 +1347,7 @@ int main(int argc, char **argv)
         return 0;
     const bool once = cli.isSet("once");
     const int css = once && !project.targets.isEmpty() ? buildProject(project) : 0;
-    if (once && (cli.isSet(scssOnly) || !project.javascript))
+    if (once && (cli.isSet(scssOnly) || !project.builtin))
         return css;
     if (once || runTask) {
         QString logPath = statePath(key + ".log");
@@ -1361,7 +1361,7 @@ int main(int argc, char **argv)
         if (runTask)
             return build_tasks_run(project.tasks.get(), cli.value("task").toUtf8().constData(),
                                    writeTaskLog, &logPath, nullptr);
-        const int js = build_tasks_run_javascript(project.tasks.get(), writeTaskLog, &logPath, nullptr);
+        const int js = build_tasks_run_builtin(project.tasks.get(), writeTaskLog, &logPath, nullptr);
         return css || js ? 1 : 0;
     }
 
