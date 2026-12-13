@@ -40,7 +40,7 @@ define check-pc
 endef
 
 SOURCES := src/swatch.c src/history.c src/tray.c src/live.c src/lightning.c src/css_format.c src/build_tasks.c
-HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/lightning.h src/lightningcss.h src/css_format.h src/build_tasks.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
+HEADERS := src/php_log.h src/php_log_watch.h src/history.h src/tray.h src/live.h src/static_site.h src/lightning.h src/lightningcss.h src/css_format.h src/build_tasks.h src/settings_protocol.h src/breeze_desktop.h src/breeze_svg.h
 LIGHTNING_LIB := build/lib/liblightningcss_c_bindings.so
 DART_SASS := build/dart-sass/sass build/dart-sass/src/dart build/dart-sass/src/sass.snapshot
 ICONS := $(patsubst src/%,build/%,$(wildcard src/icons/*.svg src/icons/*.png src/icons/breeze/*/*.svg))

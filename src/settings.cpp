@@ -801,6 +801,14 @@ public:
         reload->addRow(liveFields);
         liveFields->setEnabled(liveEnabled);
         connect(live, &QCheckBox::toggled, liveFields, &QWidget::setEnabled);
+        serverMode = new QComboBox;
+        serverMode->addItems({"Прокси", "Встроенный HTTP-сервер"});
+        serverMode->setCurrentIndex(member(options, "staticRoot") ? 1 : 0);
+        liveForm->addRow("Режим", serverMode);
+        const int siteRow = liveForm->rowCount();
+        siteRoot = directoryField(liveForm, "Папка сайта", stringValue(member(options, "staticRoot"),
+            projectDirectory().exists("www") ? "www" : "."));
+        siteRoot->setToolTip("Укажи папку с index.html. Файлы PHP не выполняются.");
         proxy = new QLineEdit(stringValue(member(options, "proxy"), "http://{name}"));
         liveForm->addRow("Исходный адрес сайта", proxy);
         auto *sourceAddress = new BrowserLink("external-link-symbolic");
@@ -815,6 +823,13 @@ public:
         connect(proxy, &QLineEdit::textChanged, sourceAddress, updateSourceAddress);
         connect(name, &QLineEdit::textChanged, sourceAddress, updateSourceAddress);
         updateSourceAddress();
+        const auto showMode = [liveForm, siteRow](int mode) {
+            liveForm->setRowVisible(siteRow, mode == 1);
+            liveForm->setRowVisible(siteRow + 1, mode == 0);
+            liveForm->setRowVisible(siteRow + 2, mode == 0);
+        };
+        connect(serverMode, &QComboBox::currentIndexChanged, this, showMode);
+        showMode(serverMode->currentIndex());
         port = new QSpinBox;
         port->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
         port->setRange(1, 65535);
@@ -1267,7 +1282,10 @@ private:
 
         auto *reload = live->isChecked() ? json_object_new_object() : json_object_new_boolean(false);
         if (live->isChecked()) {
-            json_object_object_add(reload, "proxy", jsonString(proxy->text()));
+            if (serverMode->currentIndex())
+                json_object_object_add(reload, "staticRoot", jsonString(siteRoot->text()));
+            else
+                json_object_object_add(reload, "proxy", jsonString(proxy->text()));
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
             json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
             json_object_object_add(reload, "watch", jsonString(liveWatch->text()));
@@ -1375,6 +1393,8 @@ private:
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
+                if (qstrcmp(key, "liveReload") == 0)
+                    json_object_object_del(previous, member(value, "staticRoot") ? "proxy" : "staticRoot");
                 if (qstrcmp(key, "javascript") == 0 && !member(value, "watch"))
                     json_object_object_del(previous, "watch");
                 if (qstrcmp(key, "lightningCss") == 0 && !member(value, "browsers"))
@@ -1441,6 +1461,8 @@ private:
     const bool creating;
     const QString replaceDigest;
     Json baseline;
+    QComboBox *serverMode;
+    QLineEdit *siteRoot;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QLineEdit *jsEntry, *jsOutput;
     QCheckBox *jsEnabled, *jsMinify, *jsMap;

@@ -1,0 +1,99 @@
+name: Swatch 0.3.24 Windows test
+on:
+  push:
+    branches: [test/windows-0.3.24]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Windows executables and assemble portable tree
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix zstd
+          mkdir -p dist sdk
+          # Keep the tested runtime, including Node, Sass and Lightning CSS.
+          curl -fsSL --retry 3 https://github.com/bigvax/swatch/releases/download/v0.3.23/swatch-0.3.23-win-x64.zip -o runtime.zip
+          echo "5b023a6621b5ccb7202e8956b5515885524b4889eafc8e403e5d404b04e9438e  runtime.zip" | sha256sum -c
+          unzip -q runtime.zip -d dist
+          while read -r sum pkg; do
+            curl -fsSL --retry 3 "https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-$pkg-any.pkg.tar.zst" -o sdk.tar.zst
+            echo "$sum  sdk.tar.zst" | sha256sum -c
+            tar -xf sdk.tar.zst -C sdk mingw64/include mingw64/lib
+          done <<'PACKAGES'
+          71817f2e8a1cffadbfad7343fa4cfa8bf31cdac9d1c754f6070d3331670fe64c curl-8.24.0-1
+          6e963e426621a1faae739d22df8c869ac49e5ee8f47e45f4f5c1b33603d1d18e glib2-2.90.2-2
+          9c12c94e782725bbfa80064839d55aeb4fa0a25693abd0dbc73b635bc32d5913 json-c-0.19-2
+          2846dca701e662bca97fdf285e290b249635b776ce06f0807784d931548e4594 libevent-2.1.13-2
+          d21d9f009b8923a9e35f77779a57062f503c6cedcfdfcc90287f8d5b1aea496f qt6-base-6.12.1-2
+          9ca442aa23924c9dd4f07b551ad6c0f6cc590b4df062e75dbf094b15d65cbc65 qt6-svg-6.12.1-1
+          PACKAGES
+          make -f Makefile.windows -j3 WIN_PREFIX="$PWD/sdk/mingw64" WIN_LIGHTNING=dist/Swatch/runtime/lightningcss_c_bindings.dll WIN_CC=x86_64-w64-mingw32-gcc-posix WIN_CXX=x86_64-w64-mingw32-g++-posix WIN_WINDRES=x86_64-w64-mingw32-windres
+          cp build/windows/*.exe src/swatch.default.json dist/Swatch/runtime/
+          cp build/windows/launcher/*.exe dist/Swatch/
+          cp doc/help* dist/Swatch/runtime/doc/
+          cp doc/WINDOWS.md dist/Swatch/README-Windows.md
+          cd dist
+          zip -qr swatch-0.3.24-win-x64.zip Swatch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Swatch-portable
+          path: dist/*.zip
+          compression-level: 0
+  installer:
+    needs: portable
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Swatch-portable
+          path: dist
+      - name: Compile Inno Setup 7 and install
+        shell: pwsh
+        run: |
+          Expand-Archive dist/swatch-0.3.24-win-x64.zip dist
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile inno.exe
+          if ((Get-FileHash inno.exe).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum' }
+          $p = Start-Process .\inno.exe -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\InnoBuild'
+          if ($p.ExitCode) { throw "Inno Setup $($p.ExitCode)" }
+          & C:\InnoBuild\ISCC.exe src\Swatch.iss
+          if ($LASTEXITCODE) { throw 'ISCC failed' }
+          $p = Start-Process .\dist\swatch-0.3.24-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
+          if ($p.ExitCode) { throw 'Install failed' }
+          Get-ChildItem dist/Swatch -File -Recurse | ForEach-Object {
+            $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
+            if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $target).Hash) { throw $target }
+          }
+          Get-FileHash dist/*.zip,dist/*.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Swatch-install
+          path: dist/*-setup.exe
+          compression-level: 0
+      - name: Test localhost and Unicode paths
+        shell: pwsh
+        run: |
+          $root = 'C:\Demo'
+          New-Item -Type Directory "$root\сайт" -Force
+          '{"name":"Demo","tray":false,"liveReload":{"staticRoot":"сайт","port":18888,"watch":"сайт","extensions":[".html",".css"]}}' | Set-Content "$root\swatch.json" -Encoding utf8NoBOM
+          '<body>demo</body>' | Set-Content "$root\сайт\index.html"
+          foreach ($dir in @((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')) {
+            $version = & "$dir\swatch.exe" --version
+            if ($version -notmatch '0\.3\.24' -or $LASTEXITCODE) { throw "Wrong version $version" }
+            & "$dir\swatch.exe" --check-config -c "$root\swatch.json"
+            if ($LASTEXITCODE) { throw 'Configuration rejected' }
+            $p = Start-Process "$dir\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru
+            try {
+              Start-Sleep -Seconds 4
+              $page = Invoke-WebRequest http://127.0.0.1:18888/ -TimeoutSec 10
+              if ($page.Content -notmatch 'demo<script' -or $page.Content -notmatch '__swatch/client.js') { throw 'No Live Reload client' }
+              Write-Host "$dir $version HTTP $($page.StatusCode)"
+            } finally {
+              if (!$p.HasExited) { Stop-Process -Id $p.Id -Force; $p.WaitForExit() }
+            }
+          }

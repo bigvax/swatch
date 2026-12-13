@@ -62,7 +62,7 @@ struct live_server {
     unsigned port;
     evutil_socket_t signal[2];
     GThread *thread;
-    bool curl_initialized;
+    bool curl_initialized, static_site;
     atomic_int pending;
     _Atomic(char *) error;
     uint64_t revision, first_revision, last_page;
@@ -616,6 +616,8 @@ static bool allowed_host(struct live_server *server, struct evhttp_request *requ
     return false;
 }
 
+#include "static_site.h"
+
 static void incoming(struct evhttp_request *request, void *argument)
 {
     struct live_server *server = argument;
@@ -626,7 +628,8 @@ static void incoming(struct evhttp_request *request, void *argument)
     const char *uri = evhttp_request_get_uri(request);
     enum evhttp_cmd_type method = evhttp_request_get_command(request);
     if (!uri || strncmp(uri, LIVE_PATH, sizeof LIVE_PATH - 1) != 0) {
-        proxy(server, request, uri);
+        if (server->static_site) site_reply(server, request, uri);
+        else proxy(server, request, uri);
         return;
     }
     if (method == EVHTTP_REQ_GET && !strcmp(uri, LIVE_PATH "client.js")) {
@@ -714,7 +717,7 @@ bool live_lan_available(const struct live_server *server)
     return server && server->lan && server->lan->len > 0;
 }
 
-struct live_server *live_start(const char *upstream, unsigned port, bool lan)
+struct live_server *live_start(const char *upstream, unsigned port, bool lan, bool static_site)
 {
     struct live_server *server = calloc(1, sizeof *server);
     if (!server)
@@ -730,7 +733,8 @@ struct live_server *live_start(const char *upstream, unsigned port, bool lan)
     server->revision = ((uint64_t)random << 24) | 1;
     server->first_revision = server->revision;
     server->upstream = strdup(upstream);
-    const char *path = strchr(strstr(upstream, "://") + 3, '/');
+    server->static_site = static_site;
+    const char *path = static_site ? NULL : strchr(strstr(upstream, "://") + 3, '/');
     server->origin = path ? g_strndup(upstream, (size_t)(path - upstream)) : g_strdup(upstream);
     server->port = port;
     if (!server->upstream || evutil_socketpair(AF_UNIX, SOCK_STREAM, 0, server->signal) < 0 ||

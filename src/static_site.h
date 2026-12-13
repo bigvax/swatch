@@ -1,0 +1,191 @@
+// Internal helpers for the Live Reload server, included only by live.c.
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#endif
+
+static const char *site_type(const char *name)
+{
+    static const struct { const char *ext, *mime; } types[] = {
+        {"html","text/html; charset=utf-8"}, {"htm","text/html; charset=utf-8"},
+        {"css","text/css; charset=utf-8"}, {"js","text/javascript; charset=utf-8"},
+        {"mjs","text/javascript; charset=utf-8"}, {"json","application/json"},
+        {"webmanifest","application/manifest+json"}, {"wasm","application/wasm"},
+        {"txt","text/plain; charset=utf-8"}, {"xml","application/xml"},
+        {"png","image/png"}, {"gif","image/gif"}, {"svg","image/svg+xml"},
+        {"jpg","image/jpeg"}, {"jpeg","image/jpeg"}, {"webp","image/webp"},
+        {"avif","image/avif"}, {"ico","image/x-icon"}, {"woff","font/woff"},
+        {"woff2","font/woff2"}, {"ttf","font/ttf"}, {"otf","font/otf"},
+        {"mp4","video/mp4"}, {"webm","video/webm"}, {"mp3","audio/mpeg"},
+        {"ogg","audio/ogg"}, {"wav","audio/wav"}, {"pdf","application/pdf"}
+    };
+    const char *dot = strrchr(name, '.');
+    if (dot && g_ascii_strcasecmp(name, "swatch.json") && g_ascii_strcasecmp(name, "projects.json"))
+        for (size_t i = 0; i < G_N_ELEMENTS(types); i++)
+            if (!g_ascii_strcasecmp(dot + 1, types[i].ext))
+                return types[i].mime;
+    return NULL;
+}
+
+#ifdef _WIN32
+static wchar_t *site_final(HANDLE h)
+{
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, 0);
+    if (!n) return NULL;
+    wchar_t *path = g_new(wchar_t, n);
+    DWORD used = GetFinalPathNameByHandleW(h, path, n, 0);
+    if (used && used < n) return path;
+    g_free(path);
+    return NULL;
+}
+#endif
+
+// Check the opened object itself so a renamed path cannot redirect a read.
+static int site_open(const char *root, char **parts, bool *directory, gint64 *length)
+{
+#ifdef _WIN32
+    g_autofree char *relative = g_strjoinv("\\", parts);
+    g_autofree char *path = g_build_filename(root, relative, NULL);
+    g_autofree gunichar2 *base = g_utf8_to_utf16(root,-1,NULL,NULL,NULL);
+    g_autofree gunichar2 *file = g_utf8_to_utf16(path,-1,NULL,NULL,NULL);
+    if (!base || !file) return -1;
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    HANDLE parent = CreateFileW((LPCWSTR)base, FILE_READ_ATTRIBUTES, share, NULL,
+                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (parent == INVALID_HANDLE_VALUE) return -1;
+    g_autofree wchar_t *prefix = site_final(parent);
+    CloseHandle(parent);
+    if (!prefix) return -1;
+    HANDLE h = CreateFileW((LPCWSTR)file, GENERIC_READ, share, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return -1;
+    g_autofree wchar_t *actual = site_final(h);
+    size_t n = wcslen(prefix);
+    BY_HANDLE_FILE_INFORMATION info;
+    int fd = -1;
+    const size_t skip = n + (n && prefix[n-1] != L'\\');
+    if (actual && n && !wcsncmp(actual,prefix,n) &&
+        (prefix[n-1] == L'\\' || actual[n] == L'\\') &&
+        GetFileType(h) == FILE_TYPE_DISK && GetFileInformationByHandle(h,&info)) {
+        *directory = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        *length = ((gint64)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+        if (!*directory && site_type(parts[g_strv_length(parts)-1])) {
+            g_autofree gunichar2 *expected = g_utf8_to_utf16(relative,-1,NULL,NULL,NULL);
+            if (expected && !_wcsicmp(actual + skip, (LPCWSTR)expected))
+                fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
+        }
+    }
+    if (fd < 0) CloseHandle(h);
+    return fd;
+#else
+    int fd = open(root, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    for (int i = 0; fd >= 0 && parts[i]; i++) {
+        int next = openat(fd, parts[i], O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        close(fd);
+        fd = next;
+    }
+    if (fd < 0) return -1;
+    struct stat st;
+    if (!fstat(fd, &st)) {
+        *directory = S_ISDIR(st.st_mode);
+        *length = st.st_size;
+        if (S_ISREG(st.st_mode)) return fd;
+    }
+    close(fd);
+    return -1;
+#endif
+}
+
+static void site_reply(struct live_server *server, struct evhttp_request *req, const char *uri)
+{
+    struct evkeyvalq *headers = evhttp_request_get_output_headers(req);
+    enum evhttp_cmd_type method = evhttp_request_get_command(req);
+    if (method != EVHTTP_REQ_GET && method != EVHTTP_REQ_HEAD) {
+        evhttp_add_header(headers, "Allow", "GET, HEAD");
+        evhttp_send_error(req, 405, "Method Not Allowed");
+        return;
+    }
+    if (!uri || *uri != '/' || uri[1] == '/' || strchr(uri,'\\')) {
+        evhttp_send_error(req, 400, NULL);
+        return;
+    }
+    const char *query = strchr(uri,'?');
+    size_t size = query ? (size_t)(query-uri) : strlen(uri);
+    g_autofree char *path = g_uri_unescape_segment(uri+1,uri+size,"/\\");
+    if (!path || !g_utf8_validate(path,-1,NULL) || strpbrk(path,":\\\r\n")) {
+        evhttp_send_error(req, 400, NULL);
+        return;
+    }
+    bool index = uri[size-1] == '/';
+    g_autofree char *target = g_strconcat(path,index ? "index.html" : "",NULL);
+    g_auto(GStrv) parts = g_strsplit(target,"/",-1);
+    const char *name = NULL;
+    for (int i = 0; parts[i]; i++) {
+        name = parts[i];
+#ifdef _WIN32
+        // Do not open DOS devices supplied as URL components.
+        size_t stem = strcspn(name, ". ");
+        if ((stem == 3 && (!g_ascii_strncasecmp(name,"con",3) ||
+                          !g_ascii_strncasecmp(name,"nul",3) ||
+                          !g_ascii_strncasecmp(name,"prn",3) ||
+                          !g_ascii_strncasecmp(name,"aux",3))) ||
+            (stem == 4 && g_ascii_isdigit(name[3]) &&
+             (!g_ascii_strncasecmp(name,"com",3) || !g_ascii_strncasecmp(name,"lpt",3)))) {
+            evhttp_send_error(req, 404, NULL);
+            return;
+        }
+#endif
+        if (!*name || *name == '.' || g_str_has_suffix(name,".") || g_str_has_suffix(name," ") ||
+            !g_ascii_strcasecmp(name,"node_modules")) {
+            evhttp_send_error(req, 404, NULL);
+            return;
+        }
+    }
+    bool directory = false;
+    gint64 length = 0;
+    int fd = site_open(server->upstream,parts,&directory,&length);
+    if (directory && !index) {
+        g_autofree char *location = g_strdup_printf("%.*s/%s",(int)size,uri,query ? query : "");
+        evhttp_add_header(headers,"Location",location);
+        evhttp_send_reply(req,301,"Moved Permanently",NULL);
+        return;
+    }
+    const char *type = name ? site_type(name) : NULL;
+    if (fd < 0 || !type || length > 64*1024*1024) {
+        if (fd >= 0) close(fd);
+        evhttp_send_error(req,type && length > 64*1024*1024 ? 413 : 404,NULL);
+        return;
+    }
+    FILE *file = fdopen(fd,"rb");
+    if (!file) { close(fd); evhttp_send_error(req,500,NULL); return; }
+    struct evbuffer *body = evbuffer_new();
+    char chunk[32768];
+    gint64 left = length;
+    while (body && left > 0) {
+        size_t got = fread(chunk,1,(size_t)MIN(left,(gint64)sizeof chunk),file);
+        if (!got || evbuffer_add(body,chunk,got)) break;
+        left -= got;
+    }
+    fclose(file);
+    if (!body || left) {
+        if (body) evbuffer_free(body);
+        evhttp_send_error(req,500,NULL);
+        return;
+    }
+    if (g_str_has_prefix(type,"text/html")) {
+        struct transfer page = {.body=body,.revision=server->revision};
+        struct evbuffer *edited = inject_script(&page);
+        if (edited) { evbuffer_free(body); body = edited; }
+    }
+    evhttp_add_header(headers,"Content-Type",type);
+    evhttp_add_header(headers,"Cache-Control","no-store");
+    evhttp_add_header(headers,"X-Content-Type-Options","nosniff");
+    char count[32];
+    snprintf(count,sizeof count,"%zu",evbuffer_get_length(body));
+    evhttp_add_header(headers,"Content-Length",count);
+    evhttp_send_reply(req,200,"OK",method == EVHTTP_REQ_HEAD ? NULL : body);
+    evbuffer_free(body);
+}

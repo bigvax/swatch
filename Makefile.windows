@@ -24,13 +24,13 @@ all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-se
 $(WIN_BUILD):
 	mkdir -p $@
 
-$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/build_tasks.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
+$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/static_site.h src/build_tasks.h src/settings_json.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(GLIB_FLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -c $< -o $@
 
 $(WIN_BUILD)/css_format.o: src/css_format.c src/css_format.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
-$(WIN_BUILD)/live.o: src/live.c src/live.h src/lan.h | $(WIN_BUILD)
+$(WIN_BUILD)/live.o: src/live.c src/live.h src/static_site.h src/lan.h | $(WIN_BUILD)
 	$(WIN_CC) $(CPPFLAGS) $(GLIB_FLAGS) -O2 -Wall -Wextra -std=gnu11 -c $< -o $@
 
 $(WIN_BUILD)/lan.o: src/lan.c src/lan.h Makefile.windows | $(WIN_BUILD)
