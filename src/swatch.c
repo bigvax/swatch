@@ -1310,8 +1310,10 @@ static void validate(json_object *config)
     const bool javascript = json_object_object_get_ex(config, "javascript", NULL);
     json_object *reload = member(config, "liveReload");
     json_object *routes = member(reload, "staticRoutes");
+    json_object *proxyRoutes = member(reload, "proxyRoutes");
     const bool static_site = member(reload, "staticRoot") ||
-        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes));
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes)) ||
+        (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     json_object *targets = NULL;
     if (!json_object_object_get_ex(config, "targets", &targets) && (javascript || static_site)) {
         targets = json_object_new_object();
@@ -1626,7 +1628,9 @@ int main(int argc, char **argv)
             puts("Autoprefixer включён.");
     }
     const bool static_only = !json_object_object_length(member(config, "targets")) &&
-                             (member(member(config, "liveReload"), "staticRoot") || member(member(config, "liveReload"), "staticRoutes"));
+                             (member(member(config, "liveReload"), "staticRoot") ||
+                              member(member(config, "liveReload"), "staticRoutes") ||
+                              member(member(config, "liveReload"), "proxyRoutes"));
     char *root = realpath(static_only ? "." : (string(config, "watch") ?: "."), NULL);
     struct stat info;
     if (!root || stat(root, &info) == -1 || !S_ISDIR(info.st_mode))

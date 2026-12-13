@@ -262,8 +262,10 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
     data.javascript = json_object_object_get_ex(config.get(), "javascript", nullptr);
     auto *routes = member(field("liveReload"), "staticRoutes");
+    json_object *proxyRoutes = member(field("liveReload"), "proxyRoutes");
     const bool staticSite = member(field("liveReload"), "staticRoot") ||
-        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes));
+        (json_object_is_type(routes, json_type_object) && json_object_object_length(routes)) ||
+        (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     auto *entries = field("targets");
     const Json empty(json_object_new_object(), json_object_put);
     if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.javascript || staticSite))

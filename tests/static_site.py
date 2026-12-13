@@ -118,5 +118,25 @@ with tempfile.TemporaryDirectory() as folder:
             config.write_text(json.dumps(settings))
             assert subprocess.run([binary,"--check-config","-c",config]).returncode != 0
             del live["staticRoutes"][path]
+        address = live.pop("proxy")
+        live["staticRoot"] = "сайт/docs"
+        live["proxyRoutes"] = {"/api/": address + "/", "/cluebook/private.txt": address}
+        (site / "api").mkdir()
+        (site / "api/item.txt").write_text("backend")
+        with running():
+            assert b"local<script" in request("/")[2]
+            assert request("/api/item.txt?q=1")[2] == b"backend"
+            assert request("/cluebook/private.txt")[2] == b"proxy only"
+            assert request("/api-other/item.txt")[0] == 404
+        del live["staticRoot"]
+        live["proxy"] = "http://127.0.0.1:1"
+        with running():
+            assert request("/api/item.txt")[2] == b"backend"
+            assert b"local<script" in request("/cluebook/")[2]
+        for path, url in [("/cluebook", address), ("/bad/", "file:///"),
+                          ("/loop/", f"http://localhost:{port}"), ("/bad/", address + "/sub/")]:
+            live["proxyRoutes"] = {path: url}
+            config.write_text(json.dumps(settings))
+            assert subprocess.run([binary, "--check-config", "-c", config]).returncode != 0
         origin.shutdown()
 print("Static site, Live Reload and proxy OK")

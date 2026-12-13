@@ -7,6 +7,8 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QMenu>
+#include <QSet>
 #include <QCryptographicHash>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -849,7 +851,7 @@ public:
         updateAddress(port->value());
         lan = checkbox(liveForm, "Разрешить предпросмотр в локальной сети", json_object_get_boolean(member(options, "lan")));
         addLanPreview(liveForm, live, lan, port);
-        addRoutes(liveForm, member(options, "staticRoutes"));
+        addRoutes(liveForm, options);
         liveWatch = directoryField(liveForm, "Папка наблюдения", stringValue(member(options, "watch"), "."));
         extensions = listField(liveForm, "Расширения файлов",
             liveEnabled ? listText(member(options, "extensions")) : ".php\n.html\n.htm\n.tpl\n.scss\n.css\n.js\n.mjs");
@@ -989,67 +991,99 @@ private:
         return QDir(base.absoluteFilePath(QDir::fromNativeSeparators(projectRoot->text())));
     }
 
-    void addRoutes(QFormLayout *form, json_object *entries)
+    bool routeIsProxy(int row) const
     {
-        routes = new QTableWidget(0, 2);
-        routes->setHorizontalHeaderLabels({"Путь на сайте", "Папка на диске"});
+        auto *mode = qobject_cast<QComboBox *>(routes->cellWidget(row, 1));
+        return mode && mode->currentIndex() == 1;
+    }
+
+    void addRoutes(QFormLayout *form, json_object *options)
+    {
+        routes = new QTableWidget(0, 3);
+        routes->setHorizontalHeaderLabels({"Путь на сайте", "Обработка", "Папка или адрес сервера"});
         routes->horizontalHeader()->setStretchLastSection(true);
-        routes->setColumnWidth(0, 190);
+        routes->setColumnWidth(0, 156);
         routes->verticalHeader()->hide();
         routes->setSelectionBehavior(QAbstractItemView::SelectRows);
         routes->setSelectionMode(QAbstractItemView::SingleSelection);
-        routes->setToolTip("Например, /cluebook/ → www/cluebook. Остальные адреса обслуживает основной сайт.");
         routes->setFixedHeight(routes->horizontalHeader()->sizeHint().height() +
                                2 * routes->verticalHeader()->defaultSectionSize() + 4);
-        auto append = [this](const QString &prefix, const QString &folder) {
-            int row = routes->rowCount();
-            routes->insertRow(row);
-            routes->setItem(row, 0, new QTableWidgetItem(prefix));
-            routes->setItem(row, 1, new QTableWidgetItem(folder));
-        };
-        if (json_object_is_type(entries, json_type_object)) {
-            json_object_object_foreach(entries, key, value) {
-                append(QString::fromUtf8(key), stringValue(value));
-            }
-        }
         auto *area = new QVBoxLayout;
         auto *buttons = new QHBoxLayout;
         auto *add = new QPushButton(breezeIcon("list-add"), "Добавить раздел");
+        auto *menu = new QMenu(add);
+        add->setMenu(menu);
         auto *browse = new QPushButton(breezeIcon("folder-open"), "Выбрать папку…");
         auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
         for (auto *button : {add, browse, remove}) buttons->addWidget(button);
         buttons->addStretch();
         area->setSpacing(5);
         buttons->setSpacing(6);
+        auto *hint = new QLabel("Для остальных адресов действует настройка «Основной сайт».");
+        hint->setWordWrap(true);
+        area->addWidget(hint);
         area->addWidget(routes);
         area->addLayout(buttons);
-        form->addRow("Локальные разделы", area);
+        form->addRow("Разделы сайта", area);
         const auto selection = [this, browse, remove] {
-            const bool active = routes->currentRow() >= 0;
-            browse->setEnabled(active);
-            remove->setEnabled(active);
+            int row = routes->currentRow();
+            browse->setEnabled(row >= 0 && !routeIsProxy(row));
+            remove->setEnabled(row >= 0);
         };
+        const auto append = [this, selection](const QString &prefix, const QString &source, bool remote) {
+            int row = routes->rowCount();
+            routes->insertRow(row);
+            routes->setItem(row, 0, new QTableWidgetItem(prefix));
+            auto *mode = new QComboBox;
+            mode->addItems({"Встроенный сервер", "Прокси"});
+            mode->setCurrentIndex(remote ? 1 : 0);
+            routes->setColumnWidth(1, qMax(182, mode->sizeHint().width() + 10));
+            routes->setCellWidget(row, 1, mode);
+            auto *target = new QTableWidgetItem(source);
+            target->setToolTip("Встроенный сервер открывает файлы из папки. Прокси передаёт полный путь на указанный сервер.");
+            routes->setItem(row, 2, target);
+            connect(mode, &QComboBox::currentIndexChanged, this, [this, target, selection](int index) {
+                // Preserve each value while switching modes in the editor.
+                target->setData(Qt::UserRole + 1 - index, target->text());
+                target->setText(target->data(Qt::UserRole + index).toString());
+                routes->setCurrentCell(target->row(), 2);
+                selection();
+            });
+        };
+        for (bool remote : {false, true}) {
+            auto *entries = member(options, remote ? "proxyRoutes" : "staticRoutes");
+            if (!json_object_is_type(entries, json_type_object)) continue;
+            json_object_object_foreach(entries, key, value) {
+                append(QString::fromUtf8(key), stringValue(value), remote);
+            }
+        }
         connect(routes, &QTableWidget::currentCellChanged, this, selection);
         selection();
         const auto choose = [this, append](bool adding) {
             const QDir base = projectDirectory();
             int row = routes->currentRow();
-            if (!adding && row < 0) return;
-            const QString start = adding ? base.path() : base.absoluteFilePath(routes->item(row, 1)->text());
-            const QString path = QFileDialog::getExistingDirectory(this, "Папка локального раздела", start);
+            if (!adding && (row < 0 || routeIsProxy(row))) return;
+            const QString start = adding ? base.path() : base.absoluteFilePath(routes->item(row, 2)->text());
+            const QString path = QFileDialog::getExistingDirectory(this, "Папка раздела", start);
             if (path.isEmpty()) return;
             const QString relative = base.relativeFilePath(path);
             const QString folder = relative == ".." || relative.startsWith("../") ? path : relative;
             if (adding) {
-                append("/" + QDir(path).dirName() + "/", folder);
+                append("/" + QDir(path).dirName() + "/", folder, false);
                 row = routes->rowCount() - 1;
                 routes->setCurrentCell(row, 0);
                 routes->editItem(routes->item(row, 0));
             } else {
-                routes->item(row, 1)->setText(folder);
+                routes->item(row, 2)->setText(folder);
             }
         };
-        connect(add, &QPushButton::clicked, this, [choose] { choose(true); });
+        menu->addAction("Встроенный сервер…", this, [choose] { choose(true); });
+        menu->addAction("Прокси…", this, [this, append] {
+            append("/", "http://", true);
+            const int row = routes->rowCount() - 1;
+            routes->setCurrentCell(row, 0);
+            routes->editItem(routes->item(row, 0));
+        });
         connect(browse, &QPushButton::clicked, this, [choose] { choose(false); });
         connect(remove, &QPushButton::clicked, this, [this, selection] {
             routes->removeRow(routes->currentRow());
@@ -1363,13 +1397,15 @@ private:
                 json_object_object_add(reload, "staticRoot", jsonString(siteRoot->text()));
             else
                 json_object_object_add(reload, "proxy", jsonString(proxy->text()));
-            if (routes->rowCount()) {
-                auto *map = json_object_new_object();
-                for (int row = 0; row < routes->rowCount(); row++) {
-                    const auto key = routes->item(row, 0)->text().trimmed().toUtf8();
-                    json_object_object_add(map, key.constData(), jsonString(routes->item(row, 1)->text().trimmed()));
+            for (int row = 0; row < routes->rowCount(); row++) {
+                const char *kind = routeIsProxy(row) ? "proxyRoutes" : "staticRoutes";
+                auto *map = member(reload, kind);
+                if (!map) {
+                    map = json_object_new_object();
+                    json_object_object_add(reload, kind, map);
                 }
-                json_object_object_add(reload, "staticRoutes", map);
+                const auto key = routes->item(row, 0)->text().trimmed().toUtf8();
+                json_object_object_add(map, key.constData(), jsonString(routes->item(row, 2)->text().trimmed()));
             }
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
             json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
@@ -1446,10 +1482,20 @@ private:
             return;
         }
         const Json edited = values();
-        if (live->isChecked() && routes->rowCount() &&
-            routes->rowCount() != json_object_object_length(member(member(edited.get(), "liveReload"), "staticRoutes"))) {
-            showError("Укажи разные пути для локальных разделов.");
-            return;
+        if (live->isChecked()) {
+            QSet<QString> seen;
+            for (int row = 0; row < routes->rowCount(); ++row) {
+                const QString path = routes->item(row, 0)->text().trimmed();
+                if (path.isEmpty() || path == "/" || seen.contains(path)) {
+                    showError("Укажи уникальный путь раздела, например /cluebook/.");
+                    return;
+                }
+                seen.insert(path);
+                if (routes->item(row, 2)->text().trimmed().isEmpty()) {
+                    showError(routeIsProxy(row) ? "Укажи адрес прокси для " + path : "Выбери папку для " + path);
+                    return;
+                }
+            }
         }
         if (size_t(targets->rowCount()) != size_t(json_object_object_length(member(edited.get(), "targets")))) {
             showError("Каждый исходный SCSS-файл должен быть указан только один раз.");
@@ -1485,7 +1531,8 @@ private:
                 }
                 if (qstrcmp(key, "liveReload") == 0) {
                     json_object_object_del(previous, member(value, "staticRoot") ? "proxy" : "staticRoot");
-                    if (!member(value, "staticRoutes")) json_object_object_del(previous, "staticRoutes");
+                    for (const char *kind : {"staticRoutes", "proxyRoutes"})
+                        if (!member(value, kind)) json_object_object_del(previous, kind);
                 }
                 if (qstrcmp(key, "javascript") == 0 && !member(value, "watch"))
                     json_object_object_del(previous, "watch");

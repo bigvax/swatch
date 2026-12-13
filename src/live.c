@@ -38,6 +38,7 @@ struct subscription {
 struct transfer {
     struct live_server *server;
     struct evhttp_request *request;
+    const char *origin, *upstream;
     CURL *easy;
     struct curl_slist *headers;
     struct evkeyvalq response;
@@ -327,12 +328,12 @@ static void response_headers(struct transfer *transfer, bool changes_body)
             (fresh && (!strcasecmp(name, "Cache-Control") || !strcasecmp(name, "Expires") ||
                        !strcasecmp(name, "ETag") || !strcasecmp(name, "Last-Modified"))))
             continue;
-        if (!strcasecmp(name, "Location") && origin_prefix(value, transfer->server->origin)) {
+        if (!strcasecmp(name, "Location") && origin_prefix(value, transfer->origin)) {
             char *location;
             const char *host = evhttp_find_header(evhttp_request_get_input_headers(transfer->request), "Host");
-            const char *target = value + strlen(transfer->server->origin);
-            if (origin_prefix(value, transfer->server->upstream))
-                target = value + strlen(transfer->server->upstream);
+            const char *target = value + strlen(transfer->origin);
+            if (origin_prefix(value, transfer->upstream))
+                target = value + strlen(transfer->upstream);
             if (asprintf(&location, "http://%s%s%s", host,
                          *target == '/' ? "" : "/", target) >= 0) {
                 evhttp_add_header(out, name, location);
@@ -504,7 +505,7 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
                             origin_prefix(value, localhost) ? localhost : NULL;
         if (local && (!strcasecmp(name, "Origin") || !strcasecmp(name, "Referer"))) {
             char *rewritten;
-            if (asprintf(&rewritten, "%s%s", transfer->server->origin, value + strlen(local)) < 0)
+            if (asprintf(&rewritten, "%s%s", transfer->origin, value + strlen(local)) < 0)
                 return false;
             bool ok = add_header(transfer, name, rewritten);
             free(rewritten);
@@ -516,7 +517,7 @@ static bool forward_headers(struct transfer *transfer, const char *uri)
     return !transfer->fresh || add_header(transfer, "Cache-Control", "no-cache");
 }
 
-static void proxy(struct live_server *server, struct evhttp_request *request, const char *uri)
+static void proxy(struct live_server *server, struct evhttp_request *request, const char *uri, const char *route_origin)
 {
     if (!uri || uri[0] != '/' || !strncmp(uri, "//", 2)) {
         evhttp_send_error(request, 400, NULL);
@@ -528,6 +529,9 @@ static void proxy(struct live_server *server, struct evhttp_request *request, co
         return;
     }
     transfer->server = server;
+    // Each transfer keeps its own destination, including for redirects and Origin.
+    transfer->origin = route_origin ? route_origin : server->origin;
+    transfer->upstream = route_origin ? route_origin : server->upstream;
     transfer->request = request;
     transfer->revision = server->revision;
     transfer->easy = curl_easy_init();
@@ -537,7 +541,7 @@ static void proxy(struct live_server *server, struct evhttp_request *request, co
     transfer->link = g_queue_peek_head_link(&server->transfers);
     char *url = NULL;
     if (!transfer->easy || !transfer->body ||
-        asprintf(&url, "%s%s", server->upstream, uri) < 0 || !forward_headers(transfer, uri))
+        asprintf(&url, "%s%s", transfer->upstream, uri) < 0 || !forward_headers(transfer, uri))
         goto error;
     CURL *easy = transfer->easy;
     curl_easy_setopt(easy, CURLOPT_URL, url);
@@ -630,7 +634,7 @@ static void incoming(struct evhttp_request *request, void *argument)
     enum evhttp_cmd_type method = evhttp_request_get_command(request);
     if (!uri || strncmp(uri, LIVE_PATH, sizeof LIVE_PATH - 1) != 0) {
         if (server->static_site || server->routes) site_reply(server, request, uri);
-        else proxy(server, request, uri);
+        else proxy(server, request, uri, NULL);
         return;
     }
     if (method == EVHTTP_REQ_GET && !strcmp(uri, LIVE_PATH "client.js")) {

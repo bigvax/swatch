@@ -545,6 +545,12 @@ private:
             fileReader.poll(logFile, InitialLines, [this](const QByteArray &line, qint64 offset) {
                 if (line.trimmed().isEmpty())
                     return;
+#ifdef Q_OS_LINUX
+                // Older tray launches appended raw KDE warnings to the project file.
+                // Leave timestamped diagnostics and PHP/systemd records untouched.
+                if (line == "kf.i18n: Trying to convert empty KLocalizedString to QString.")
+                    return;
+#endif
                 startFileRecord('l', offset, line);
                 const qsizetype separator = line.indexOf('\t');
                 const auto time = separator < 0 ? QDateTime() :

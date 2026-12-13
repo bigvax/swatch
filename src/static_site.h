@@ -100,16 +100,13 @@ static int site_open(const char *root, char **parts, bool *directory, gint64 *le
 }
 
 // Store decoded, slash-delimited mount names without leading/trailing slashes.
-const char *live_routes(json_object *options, const char *base, GHashTable **routes)
+static const char *read_routes(json_object *options, const char *base, GHashTable *map, bool remote)
 {
     json_object *entries = NULL;
-    *routes = NULL;
-    if (!json_object_object_get_ex(options, "staticRoutes", &entries))
+    if (!json_object_object_get_ex(options, remote ? "proxyRoutes" : "staticRoutes", &entries))
         return NULL;
     if (!json_object_is_type(entries, json_type_object))
-        return "В liveReload.staticRoutes ожидаются пары «путь на сайте → папка».";
-    if (!json_object_object_length(entries)) return NULL;
-    g_autoptr(GHashTable) map = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+        return "Укажи разделы сайта в виде пар «путь → адрес или папка».";
     json_object_object_foreach(entries, key, value) {
         const char *start = key + (*key == '/');
         size_t n = strlen(start);
@@ -124,14 +121,41 @@ const char *live_routes(json_object *options, const char *base, GHashTable **rou
                 return "В пути раздела нельзя использовать пустые, скрытые или служебные каталоги.";
         const char *dir = json_object_is_type(value, json_type_string) ? json_object_get_string(value) : NULL;
         if (!dir || !*dir || strlen(dir) != (size_t)json_object_get_string_len(value))
-            return "Укажи папку каждого локального раздела.";
+            return remote ? "Укажи адрес прокси для раздела." : "Укажи папку локального раздела.";
+        if (remote) {
+            struct evhttp_uri *url = evhttp_uri_parse(dir);
+            const char *host = url ? evhttp_uri_get_host(url) : NULL;
+            const char *path = url ? evhttp_uri_get_path(url) : NULL;
+            int port = url ? evhttp_uri_get_port(url) : -1;
+            bool valid = host && *host && (g_str_has_prefix(dir,"http://") || g_str_has_prefix(dir,"https://")) &&
+                !evhttp_uri_get_userinfo(url) && !evhttp_uri_get_query(url) && !evhttp_uri_get_fragment(url) &&
+                (!path || !*path || !strcmp(path,"/")) && port != 0 && port <= 65535;
+            if (valid && (!strcasecmp(host,"localhost") || !strcmp(host,"127.0.0.1")) &&
+                (port >= 0 ? port : (g_str_has_prefix(dir,"https://") ? 443 : 80)) ==
+                    json_object_get_int(json_object_object_get(options,"port")))
+                valid = false;
+            if (url) evhttp_uri_free(url);
+            if (!valid)
+                return "Для прокси раздела укажи http:// или https:// и хост без пути. Не указывай сам Live Reload.";
+            g_hash_table_insert(map, g_steal_pointer(&prefix), g_strndup(dir, strlen(dir) - g_str_has_suffix(dir, "/")));
+            continue;
+        }
         g_autofree char *folder = g_canonicalize_filename(dir, base);
         if (!folder || !g_file_test(folder, G_FILE_TEST_IS_DIR))
             return "Проверь папки локальных разделов. Одна из них не найдена.";
         g_hash_table_insert(map, g_steal_pointer(&prefix), g_steal_pointer(&folder));
     }
-    *routes = g_steal_pointer(&map);
     return NULL;
+}
+
+const char *live_routes(json_object *options, const char *base, GHashTable **routes)
+{
+    *routes = NULL;
+    g_autoptr(GHashTable) map = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    const char *error = read_routes(options, base, map, false);
+    if (!error) error = read_routes(options, base, map, true);
+    if (!error && g_hash_table_size(map)) *routes = g_steal_pointer(&map);
+    return error;
 }
 
 static void site_redirect(struct evhttp_request *req, const char *uri, size_t size, const char *query)
@@ -167,8 +191,8 @@ static void site_reply(struct live_server *server, struct evhttp_request *req, c
             }
         }
     }
-    if (!root && path) {
-        proxy(server, req, uri);
+    if (path && (!root || (matched && !g_path_is_absolute(root)))) {
+        proxy(server, req, uri, root);
         return;
     }
     if (method != EVHTTP_REQ_GET && method != EVHTTP_REQ_HEAD) {

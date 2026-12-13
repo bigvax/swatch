@@ -98,13 +98,20 @@ jobs:
             }
           }
 
-          '{"name":"LOL","tray":false,"liveReload":{"proxy":"http://127.0.0.1:18888","port":18889,"watch":".","staticRoutes":{"/cluebook/":"сайт"},"extensions":[".html"]}}' | Set-Content "$root\mixed.json" -Encoding utf8NoBOM
+          New-Item -Type Directory "$root\сайт\api" -Force
+          'service' | Set-Content "$root\сайт\api\message.txt"
+          $backend = Start-Process "C:\TestSwatch\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru
+          '{"name":"LOL","tray":false,"liveReload":{"proxy":"http://127.0.0.1:18887","proxyRoutes":{"/api/":"http://127.0.0.1:18888"},"port":18889,"watch":".","staticRoutes":{"/cluebook/":"сайт"},"extensions":[".html"]}}' | Set-Content "$root\mixed.json" -Encoding utf8NoBOM
           $server = Start-Process "C:\TestSwatch\runtime\swatch.exe" -ArgumentList "-c $root\mixed.json" -PassThru
           try {
             Start-Sleep -Seconds 3
             $page = Invoke-WebRequest http://127.0.0.1:18889/cluebook/ -TimeoutSec 10
             if ($page.Content -notmatch 'demo<script') { throw 'Missing static route' }
+            $api = Invoke-WebRequest http://127.0.0.1:18889/api/message.txt -TimeoutSec 10
+            if ($api.Content -notmatch 'service') { throw 'Missing proxy route' }
+            Write-Host "Proxy /api/ HTTP $($api.StatusCode)"
             Write-Host "Mixed /cluebook/ HTTP $($page.StatusCode)"
           } finally {
+            if (!$backend.HasExited) { Stop-Process -Id $backend.Id -Force }
             if (!$server.HasExited) { Stop-Process -Id $server.Id -Force; $server.WaitForExit() }
           }
