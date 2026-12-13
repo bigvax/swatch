@@ -1,0 +1,45 @@
+name: Linux packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/images]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare runtime and locked image codecs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.3.25 -p swatch-0.3.25-linux-x86_64.tar.gz
+          tar xzf swatch-0.3.25-linux-x86_64.tar.gz --strip-components=1 swatch/build/autoprefixer/node swatch/build/autoprefixer/Node.js-LICENSE.txt
+          make autoprefixer-runtime
+          (cd build/autoprefixer && ./node -p 'require("sharp").versions.sharp')
+      - name: Build, package and test both installed runtimes
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src debian:13 bash -e -c '
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 file ca-certificates xz-utils build-essential pkg-config libjson-c-dev libevent-dev libcurl4-openssl-dev libglib2.0-dev qt6-base-dev qt6-svg-dev
+          make -j3
+          python3 tests/static_site.py
+          bash src/package-tar.sh 0.3.26
+          bash src/package-deb.sh 0.3.26-1
+          dpkg-deb -x dist/*.deb /tmp/deb
+          tar xzf dist/*.tar.gz -C /tmp
+          for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
+            "$dir/swatch" --version | grep -F 0.3.26
+            SWATCH_BINARY="$dir/swatch" python3 tests/images.py
+          done
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux
+          path: dist/*
+          compression-level: 0

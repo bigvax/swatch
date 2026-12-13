@@ -43,7 +43,7 @@ struct build_tasks {
     task_log_fn log;
     void *log_data;
     gboolean watches_files;
-    struct build_task *javascript;
+    struct build_task *javascript, *images;
 };
 
 static void release_task(struct build_task *task)
@@ -143,6 +143,109 @@ static gboolean js_extension(const char *path)
                          !g_ascii_strcasecmp(extension, ".cjs"));
 }
 
+static char *node_binary(const char *runtime)
+{
+    char *node;
+#ifdef G_OS_WIN32
+    node = g_build_filename(runtime, "node.exe", NULL);
+#else
+    node = g_build_filename(runtime, "node", NULL);
+    if (!g_file_test(node, G_FILE_TEST_IS_EXECUTABLE)) {
+        g_free(node);
+        node = g_strdup("node");
+    }
+#endif
+    return node;
+}
+
+static gboolean image_path(json_object *item)
+{
+    if (!readable_string(item)) return FALSE;
+    const char *path = json_object_get_string(item);
+    if (!relative_path(path)) return FALSE;
+    g_auto(GStrv) parts = g_strsplit(path, "/", -1);
+    for (char **p = parts; *p; p++)
+        if (!**p || !strcmp(*p, ".") || !strcmp(*p, "..")) return FALSE;
+    return TRUE;
+}
+
+static gboolean read_images(struct build_tasks *tasks, json_object *options,
+                            const char *runtime, char **error)
+{
+    if (!json_object_is_type(options, json_type_object)) {
+        *error = g_strdup("В images ожидается объект с настройками изображений.");
+        return FALSE;
+    }
+    json_object *input = json_object_object_get(options, "input");
+    json_object *output = json_object_object_get(options, "output");
+    if (!image_path(input) || !image_path(output)) {
+        *error = g_strdup("Укажи относительные пути images.input и images.output внутри проекта без завершающего слеша.");
+        return FALSE;
+    }
+    g_autofree char *src = comparison_path(json_object_get_string(input), tasks->root);
+    g_autofree char *dest = comparison_path(json_object_get_string(output), tasks->root);
+    g_autofree char *source = g_build_filename(tasks->root, json_object_get_string(input), NULL);
+    if (under(src, dest) || under(dest, src) || !g_file_test(source, G_FILE_TEST_IS_DIR)) {
+        *error = g_strdup("Проверь исходную папку. Папки изображений не должны пересекаться.");
+        return FALSE;
+    }
+    json_object *item;
+    const char *keys[] = {"quality", "width", "height", "thumbnail"};
+    for (size_t i = 0; i < G_N_ELEMENTS(keys); i++) {
+        if (json_object_object_get_ex(options, keys[i], &item) &&
+            (!json_object_is_type(item, json_type_int) || json_object_get_int(item) < (i ? 0 : 1) ||
+             json_object_get_int(item) > (i ? 16384 : 100))) {
+            *error = g_strdup_printf("Проверь значение images.%s.", keys[i]);
+            return FALSE;
+        }
+    }
+    // A legacy global format is not permission to convert anything.
+    if (json_object_object_get_ex(options, "convertFolders", &item)) {
+        if (!json_object_is_type(item, json_type_object)) {
+            *error = g_strdup("В images.convertFolders ожидаются пары «папка в проекте → формат».");
+            return FALSE;
+        }
+        const char *formats[] = {"webp", "webp-lossless", "avif", "original", NULL};
+        json_object_object_foreach(item, folder, format) {
+            json_object *name = json_object_new_string(folder);
+            gboolean valid = image_path(name) && under(folder, json_object_get_string(input));
+            json_object_put(name);
+            if (!valid || !readable_string(format) || !g_strv_contains(formats, json_object_get_string(format))) {
+                *error = g_strdup("Проверь папку в images.convertFolders и формат копии (webp, webp-lossless, avif или original).");
+                return FALSE;
+            }
+        }
+    }
+    if (json_object_object_get_ex(options, "exclude", &item)) {
+        gboolean ok = json_object_is_type(item, json_type_array);
+        for (size_t i = 0; ok && i < json_object_array_length(item); i++)
+            ok = image_path(json_object_array_get_idx(item, i));
+        if (!ok) {
+            *error = g_strdup("В images.exclude ожидается список относительных путей.");
+            return FALSE;
+        }
+    }
+    if (json_object_object_get_ex(options, "watch", &item) && !json_object_is_type(item, json_type_boolean)) {
+        *error = g_strdup("В images.watch укажи true или false.");
+        return FALSE;
+    }
+    if (json_object_object_get_ex(options, "removeStale", &item) && !json_object_is_type(item, json_type_boolean)) {
+        *error = g_strdup("В images.removeStale укажи true или false.");
+        return FALSE;
+    }
+    struct build_task *task = tasks->images = new_task(tasks, "images");
+    if (!json_object_object_get_ex(options, "watch", &item) || json_object_get_boolean(item)) {
+        task->paths = g_new0(char *, 2);
+        task->paths[0] = g_steal_pointer(&src);
+        tasks->watches_files = TRUE;
+    }
+    task->argv = g_new0(char *, 4);
+    task->argv[0] = node_binary(runtime);
+    task->argv[1] = g_build_filename(runtime, "images.cjs", NULL);
+    task->argv[2] = g_strdup(json_object_to_json_string_ext(options, JSON_C_TO_STRING_PLAIN));
+    return TRUE;
+}
+
 static gboolean read_javascript(struct build_tasks *tasks, json_object *options,
                                 const char *runtime, char **error)
 {
@@ -187,15 +290,7 @@ static gboolean read_javascript(struct build_tasks *tasks, json_object *options,
     }
     tasks->watches_files |= task->paths != NULL;
     task->argv = g_new0(char *, 7);
-#ifdef G_OS_WIN32
-    task->argv[0] = g_build_filename(runtime, "node.exe", NULL);
-#else
-    task->argv[0] = g_build_filename(runtime, "node", NULL);
-    if (!g_file_test(task->argv[0], G_FILE_TEST_IS_EXECUTABLE)) {
-        g_free(task->argv[0]);
-        task->argv[0] = g_strdup("node");
-    }
-#endif
+    task->argv[0] = node_binary(runtime);
     task->argv[1] = g_build_filename(runtime, "javascript.cjs", NULL);
     task->argv[2] = g_strdup(entry);
     task->argv[3] = g_strdup(output);
@@ -218,6 +313,9 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
     if (json_object_object_get_ex(config, "javascript", &javascript) &&
         !read_javascript(tasks, javascript, runtime, error))
         goto invalid;
+    json_object *images = NULL;
+    if (json_object_object_get_ex(config, "images", &images) && !read_images(tasks, images, runtime, error))
+        goto invalid;
     if (!json_object_object_get_ex(config, "tasks", &entries))
         goto locks;
     if (!json_object_is_type(entries, json_type_object)) {
@@ -228,6 +326,10 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
         if (!*name || !g_utf8_validate(name, -1, NULL) || strpbrk(name, "\r\n\t") ||
             !json_object_is_type(options, json_type_object)) {
             *error = g_strdup("У каждой задачи в tasks должны быть имя и объект настроек.");
+            break;
+        }
+        if (tasks->images && !strcmp(name, "images")) {
+            *error = g_strdup("Имя задачи tasks.images занято обработкой изображений.");
             break;
         }
         if (tasks->javascript && !strcmp(name, "javascript")) {
@@ -272,6 +374,12 @@ invalid:
 
 static gboolean matches(const struct build_task *task, const char *path, gboolean directory)
 {
+    if (task == task->owner->images && !directory) {
+        const char *ext = strrchr(path, '.');
+        const char *types[] = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", NULL};
+        g_autofree char *suffix = ext ? g_ascii_strdown(ext, -1) : NULL;
+        if (!suffix || !g_strv_contains(types, suffix)) return FALSE;
+    }
     if (task->js_output && !directory &&
         (!strcmp(path, task->js_output) || !strcmp(path, task->js_map)))
         return FALSE;
@@ -292,16 +400,23 @@ gboolean build_tasks_javascript_input(const struct build_tasks *tasks, const cha
     return matches(tasks->javascript, canonical, FALSE);
 }
 
-void build_tasks_schedule_javascript(struct build_tasks *tasks)
+void build_tasks_schedule_builtin(struct build_tasks *tasks)
 {
+    if (tasks->images && tasks->images->paths)
+        tasks->images->deadline = g_get_monotonic_time();
     if (tasks->javascript)
         tasks->javascript->deadline = g_get_monotonic_time();
 }
 
-int build_tasks_run_javascript(struct build_tasks *tasks, task_log_fn log, void *data,
+int build_tasks_run_builtin(struct build_tasks *tasks, task_log_fn log, void *data,
                                task_cancel_fn cancelled)
 {
-    return tasks->javascript ? build_tasks_run(tasks, "javascript", log, data, cancelled) : 0;
+    int result = tasks->javascript ? build_tasks_run(tasks, "javascript", log, data, cancelled) : 0;
+    if (tasks->images && !(cancelled && cancelled())) {
+        int status = build_tasks_run(tasks, "images", log, data, cancelled);
+        if (!result) result = status;
+    }
+    return result;
 }
 
 gboolean build_tasks_watch(const struct build_tasks *tasks, const char *path, gboolean directory)

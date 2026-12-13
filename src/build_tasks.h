@@ -12,8 +12,8 @@ typedef gboolean (*task_cancel_fn)(void);
 
 struct build_tasks *build_tasks_read(json_object *config, const char *root,
                                      const char *config_path, const char *runtime, char **error);
-void build_tasks_schedule_javascript(struct build_tasks *tasks);
-int build_tasks_run_javascript(struct build_tasks *tasks, task_log_fn log, void *data,
+void build_tasks_schedule_builtin(struct build_tasks *tasks);
+int build_tasks_run_builtin(struct build_tasks *tasks, task_log_fn log, void *data,
                                task_cancel_fn cancelled);
 gboolean build_tasks_javascript_input(const struct build_tasks *tasks, const char *path);
 void build_tasks_free(struct build_tasks *tasks);
