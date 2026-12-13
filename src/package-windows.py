@@ -107,7 +107,7 @@ def main():
         icons = repo / "src/icons"
         shutil.copytree(icons / "breeze", runtime / "icons/breeze")
         for name in ("icon.svg", "icon.png", "swatch-log.svg", "swatch-log.png",
-                     "swatch-settings.svg", "swatch-settings.png", "swatch-s.svg", "about.png"):
+                     "swatch-settings.svg", "swatch-settings.png", "swatch-s.svg", "about.svg"):
             shutil.copy2(icons / name, runtime / "icons" / name)
         shutil.copy2(repo / "src/swatch.default.json", runtime / "swatch.default.json")
         shutil.copy2(repo / "doc/WINDOWS.md", package / "README-Windows.md")

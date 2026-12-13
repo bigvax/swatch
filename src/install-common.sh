@@ -6,7 +6,7 @@ swatch_files=(
     dart-sass/sass dart-sass/src/dart dart-sass/src/sass.snapshot
     lib/liblightningcss_c_bindings.so
     autoprefixer/runner.cjs autoprefixer/javascript.cjs
-    icons/icon.{svg,png} icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.png
+    icons/icon.{svg,png} icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.svg
     icons/breeze/{16,22}/{application-exit,code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,external-link-symbolic,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,help-about,link,list-add,media-playback-playing,media-playback-stopped,paint-none,view-filter,view-list-text,view-refresh,window-close}.svg
     icons/breeze/22/{data-error,data-information,data-success}.svg
     install.sh install-common.sh
@@ -16,6 +16,7 @@ swatch_files=(
     doc/breeze-icons-NOTICE.txt doc/GPL-3.0.txt doc/LGPL-3.0.txt
 )
 swatch_legacy_files=(
+    icons/about.png
     uninstall.sh
     icons/settings/{light,dark}/{code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,link,link-ext,list-add,list-remove,paint-none,save,view-filter,view-refresh,window-close}.{svg,png}
     icons/16/{play,stop,globe,log,refresh,configure,exit,help-about,data-help}.svg

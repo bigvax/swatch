@@ -41,6 +41,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QScreen>
+#include <QSvgRenderer>
 #include <QScrollBar>
 #include <QSpinBox>
 #include <QTabBar>
@@ -408,6 +409,26 @@ void setLicenseText(QTextBrowser *browser, QString text)
     }
 }
 
+class AboutArtwork final : public QWidget
+{
+public:
+    explicit AboutArtwork(const QString &path) : renderer(path)
+    {
+        setAccessibleName("Эмблема Swatch");
+        setFixedSize(renderer.defaultSize().scaled(170, 170, Qt::KeepAspectRatio));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        renderer.render(&painter, QRectF(rect()));
+    }
+
+private:
+    QSvgRenderer renderer;
+};
+
 void showAbout()
 {
     QDialog dialog;
@@ -416,7 +437,6 @@ void showAbout()
     auto *layout = new QVBoxLayout(&dialog);
     auto *header = new QHBoxLayout;
     const QDir runtime(QCoreApplication::applicationDirPath());
-    const QPixmap artwork(runtime.filePath("icons/about.png"));
     const QIcon icon(runtime.filePath("icons/icon" + QString::fromLatin1(iconExtension())));
     dialog.setWindowIcon(icon);
     auto *appIcon = new QLabel;
@@ -438,9 +458,7 @@ void showAbout()
     auto *overviewLayout = new QHBoxLayout(overview);
     overviewLayout->setContentsMargins(16, 16, 16, 16);
     overviewLayout->setSpacing(18);
-    auto *picture = new QLabel;
-    picture->setAccessibleName("Изображение приложения Swatch");
-    picture->setPixmap(artwork.scaled(170, 170, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    auto *picture = new AboutArtwork(runtime.filePath("icons/about.svg"));
     overviewLayout->addWidget(picture, 0, Qt::AlignVCenter);
     overviewLayout->addWidget(aboutText(
         "<p style='line-height:110%'><b>Swatch</b> следит за&nbsp;файлами локального сайта "

@@ -33,6 +33,8 @@ jobs:
           make -f Makefile.windows -j3 WIN_PREFIX="$PWD/sdk/mingw64" WIN_LIGHTNING=dist/Swatch/runtime/lightningcss_c_bindings.dll WIN_CC=x86_64-w64-mingw32-gcc-posix WIN_CXX=x86_64-w64-mingw32-g++-posix WIN_WINDRES=x86_64-w64-mingw32-windres
           cp build/windows/*.exe src/swatch.default.json dist/Swatch/runtime/
           cp build/windows/launcher/*.exe dist/Swatch/
+          rm -f dist/Swatch/runtime/icons/about.png
+          cp src/icons/about.svg dist/Swatch/runtime/icons/
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
           cd dist
