@@ -31,17 +31,37 @@ async function write(file, data, replace) {
     } finally { await fs.rm(tmp, {force: true}); }
 }
 
+function changeCase(value, mode, rule) {
+    if (!mode || mode === 'keep' ||
+        (rule.skipMixed && value !== value.toLowerCase() && value !== value.toUpperCase())) return value;
+    if (mode === 'upper') return value.toUpperCase();
+    if (mode === 'lower') return value.toLowerCase();
+    const separators = rule.separators ?? ' -_.';
+    let result = '', start = true;
+    for (const letter of value.toLowerCase()) {
+        result += start ? letter.toUpperCase() : letter;
+        start = mode === 'words' && separators.includes(letter);
+    }
+    return result;
+}
+
+function resultName(rel, suffix, small, rule) {
+    const prefix = rel.slice(0, rel.lastIndexOf('/') + 1);
+    const stem = rel.slice(prefix.length, -path.extname(rel).length);
+    return prefix + changeCase(stem, rule.name, rule) + (small ? '-thumb.' : '.') +
+        changeCase(suffix.slice(1), rule.extension, rule);
+}
+
 // Derive candidates from current sources, never use a cached filename as a path.
 async function pruneCopies(dest, input, plans, state) {
     let removed = 0;
-    for (const {rel, small, format} of plans.values()) {
+    for (const {rel, small, format, rule} of plans.values()) {
         if (small || format !== 'original') continue;
         const ext = path.extname(rel);
-        const stem = rel.slice(0, -ext.length);
-        const candidates = [stem + '-thumb' + ext];
+        const candidates = [resultName(rel, ext, true, rule)];
         for (const suffix of ['.webp', '.avif']) {
             if (ext.toLowerCase() === suffix) continue;
-            candidates.push(stem + suffix, stem + '-thumb' + suffix);
+            candidates.push(resultName(rel, suffix, false, rule), resultName(rel, suffix, true, rule));
         }
         for (const name of candidates) {
             const id = key(name);
@@ -66,7 +86,7 @@ async function pruneCopies(dest, input, plans, state) {
 }
 
 async function main(options) {
-    const {input, output, convertFolders = {}, quality = 82, width = 0, height = 0,
+    const {input, output, convertFolders = {}, caseFolders = {}, quality = 82, width = 0, height = 0,
            thumbnail = 0, exclude = []} = options;
     const root = await fs.realpath('.');
     const src = await directory(root, input, false);
@@ -87,8 +107,8 @@ async function main(options) {
             if (entry.isDirectory()) { await scan(path.join(dir, entry.name), rel + '/'); continue; }
             if (!entry.isFile() || !/\.(jpe?g|png|gif|webp|avif)$/i.test(rel)) continue;
             const ext = path.extname(rel);
-            const stem = rel.slice(0, -ext.length);
             const folder = prefix ? input + '/' + prefix.slice(0, -1) : input;
+            const rule = Object.hasOwn(caseFolders, folder) ? caseFolders[folder] : {};
             const extra = Object.hasOwn(convertFolders, folder) ? convertFolders[folder] : null;
             const formats = new Map([[ext, 'original']]);
             if (['webp', 'webp-lossless', 'avif'].includes(extra)) {
@@ -97,17 +117,17 @@ async function main(options) {
             }
             for (const [suffix, format] of formats) {
                 for (const small of thumbnail ? [false, true] : [false]) {
-                    const name = stem + (small ? '-thumb' : '') + suffix;
+                    const name = resultName(rel, suffix, small, rule);
                     const id = key(name);
                     if (plans.has(id)) throw Error('Несколько исходников для ' + name);
-                    plans.set(id, {rel, name, small, format});
+                    plans.set(id, {rel, name, small, format, rule});
                 }
             }
         }
     }
     await scan(src, '');
     let done = 0, skipped = 0, failed = 0;
-    for (const [id, {rel, name, small, format}] of plans) {
+    for (const [id, {rel, name, small, format, rule}] of plans) {
         try {
             const folder = path.posix.dirname(name);
             if (folder !== '.') await directory(dest, folder, true);
@@ -119,7 +139,7 @@ async function main(options) {
             const data = await fs.readFile(path.join(src, rel));
             const w = small ? thumbnail : width, h = small ? thumbnail : height;
             const signature = hash(JSON.stringify([hash(data), format, quality, w, h, sharp.versions.sharp]));
-            if (info && prev.signature === signature) { skipped++; continue; }
+            if (info && prev.signature === signature && (prev.name === name || (!prev.name && !Object.keys(rule).length))) { skipped++; continue; }
             const image = sharp(data, {animated: true, limitInputPixels: 100000000});
             const meta = await image.metadata();
             const type = format === 'original' ? path.extname(rel).slice(1).toLowerCase().replace(/^jpg$/, 'jpeg') : format === 'webp-lossless' ? 'webp' : format;
@@ -137,7 +157,7 @@ async function main(options) {
             if (info && hash(await fs.readFile(target)) !== prev.digest)
                 throw Error('Файл изменён во время сборки: ' + name);
             await write(target, result, !!info);
-            state.set(id, {input, rel, signature, digest: hash(result)});
+            state.set(id, {input, rel, name, signature, digest: hash(result)});
             done++;
         } catch (e) {
             failed++;

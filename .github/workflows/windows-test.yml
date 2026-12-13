@@ -1,8 +1,8 @@
-name: Swatch 0.3.26 Windows test
+name: Swatch 0.3.27 Windows test
 on:
   workflow_dispatch:
   push:
-    branches: [feature/images]
+    branches: [release/v0.3.27]
 permissions:
   contents: read
 jobs:
@@ -47,7 +47,7 @@ jobs:
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
           cd dist
-          zip -qr swatch-0.3.26-win-x64.zip Swatch
+          zip -qr swatch-0.3.27-win-x64.zip Swatch
       - uses: actions/upload-artifact@v4
         with:
           name: Swatch-portable
@@ -66,14 +66,14 @@ jobs:
       - name: Compile Inno Setup 7 and install
         shell: pwsh
         run: |
-          Expand-Archive dist/swatch-0.3.26-win-x64.zip dist
+          Expand-Archive dist/swatch-0.3.27-win-x64.zip dist
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile inno.exe
           if ((Get-FileHash inno.exe).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum' }
           $p = Start-Process .\inno.exe -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\InnoBuild'
           if ($p.ExitCode) { throw "Inno Setup $($p.ExitCode)" }
           & C:\InnoBuild\ISCC.exe src\Swatch.iss
           if ($LASTEXITCODE) { throw 'ISCC failed' }
-          $p = Start-Process .\dist\swatch-0.3.26-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
+          $p = Start-Process .\dist\swatch-0.3.27-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
           if ($p.ExitCode) { throw 'Install failed' }
           Get-ChildItem dist/Swatch -File -Recurse | ForEach-Object {
             $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
@@ -112,9 +112,14 @@ jobs:
             $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
             & "$dir/swatch.exe" --task images -c $file
             if ($LASTEXITCODE -or !(Test-Path "$img/Photo.avif") -or (Test-Path "$img/Photo.webp") -or !(Test-Path "$img/Photo.PNG")) { throw 'AVIF or cleanup failed' }
+            $options.caseFolders = @{'art/gallery'=@{name='lower';extension='lower'}}
+            $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
+            & "$dir/swatch.exe" --task images -c $file
+            $names = @(Get-ChildItem $img -Name)
+            if ($LASTEXITCODE -or $names -cnotcontains 'photo.png' -or $names -cnotcontains 'photo-thumb.avif' -or (Get-ChildItem "$project/art/gallery" -Name) -cnotcontains 'Photo.PNG') { throw 'Image case failed' }
             Write-Host "$dir Images OK"
             $version = & "$dir\swatch.exe" --version
-            if ($version -notmatch '0\.3\.26' -or $LASTEXITCODE) { throw "Wrong version $version" }
+            if ($version -notmatch '0\.3\.27' -or $LASTEXITCODE) { throw "Wrong version $version" }
             & "$dir\swatch.exe" --check-config -c "$root\swatch.json"
             if ($LASTEXITCODE) { throw 'Configuration rejected' }
             $p = Start-Process "$dir\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru

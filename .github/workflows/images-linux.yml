@@ -2,7 +2,7 @@ name: Linux packages
 on:
   workflow_dispatch:
   push:
-    branches: [feature/images]
+    branches: [release/v0.3.27]
 permissions:
   contents: read
 jobs:
@@ -29,12 +29,12 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 file ca-certificates xz-utils build-essential pkg-config libjson-c-dev libevent-dev libcurl4-openssl-dev libglib2.0-dev qt6-base-dev qt6-svg-dev
           make -j3
           python3 tests/static_site.py
-          bash src/package-tar.sh 0.3.26
-          bash src/package-deb.sh 0.3.26-1
+          bash src/package-tar.sh 0.3.27
+          bash src/package-deb.sh 0.3.27-1
           dpkg-deb -x dist/*.deb /tmp/deb
           tar xzf dist/*.tar.gz -C /tmp
           for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
-            "$dir/swatch" --version | grep -F 0.3.26
+            "$dir/swatch" --version | grep -F 0.3.27
             SWATCH_BINARY="$dir/swatch" python3 tests/images.py
           done
           '

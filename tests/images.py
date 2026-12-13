@@ -126,3 +126,42 @@ with tempfile.TemporaryDirectory() as d:
         proc.terminate()
         proc.wait(timeout=5)
 print('Images OK')
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    config = root / "swatch.json"
+    command = [os.environ.get("SWATCH_BINARY", repo / "build/swatch"), "-c", config]
+    folder = root / "арт/Книга"
+    (folder / "Parts").mkdir(parents=True)
+    source = folder / "ЛИСТ_два-03.PNG"
+    source.write_bytes(fixture)
+    (folder / "Parts/TEST.PNG").write_bytes(fixture)
+    out = root / "www/Книга"
+
+    def use_case(name, extension, **options):
+        configure(caseFolders={"арт/Книга": dict(name=name, extension=extension, **options)})
+
+    use_case("lower", "lower")
+    run("--once")
+    assert (out / "лист_два-03.png").exists()
+    assert (out / "лист_два-03-thumb.png").exists()
+    assert (out / "Parts/TEST.PNG").exists()
+    assert source.read_bytes() == fixture
+    use_case("words", "first", separators="_-")
+    run("--task", "images")
+    assert (out / "Лист_Два-03.Png").exists()
+    use_case("upper", "lower", skipMixed=True)
+    run("--once")
+    assert (out / "ЛИСТ_два-03.png").exists()
+    use_case("first", "upper")
+    run("--once")
+    assert (out / "Лист_два-03.PNG").exists()
+    use_case("keep", "words")
+    run("--check-config", success=False)
+    use_case("lower", "lower")
+    (folder / "Photo.PNG").write_bytes(fixture)
+    (folder / "photo.png").write_bytes(fixture)
+    if len(list(folder.glob("*hoto.*"))) == 2:
+        run("--once", success=False)
+        assert not (out / "photo.png").exists()
+print("Image case OK")
