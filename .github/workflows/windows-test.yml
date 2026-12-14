@@ -1,8 +1,8 @@
-name: Swatch 0.3.28 Windows test
+name: Swatch 0.3.29 Windows test
 on:
   workflow_dispatch:
   push:
-    branches: [release/v0.3.28]
+    branches: [release/v0.3.29]
 permissions:
   contents: read
 jobs:
@@ -47,7 +47,7 @@ jobs:
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
           cd dist
-          zip -qr swatch-0.3.28-win-x64.zip Swatch
+          zip -qr swatch-0.3.29-win-x64.zip Swatch
       - uses: actions/upload-artifact@v4
         with:
           name: Swatch-portable
@@ -74,14 +74,14 @@ jobs:
       - name: Compile Inno Setup 7 and install
         shell: pwsh
         run: |
-          Expand-Archive dist/swatch-0.3.28-win-x64.zip dist
+          Expand-Archive dist/swatch-0.3.29-win-x64.zip dist
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile inno.exe
           if ((Get-FileHash inno.exe).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum' }
           $p = Start-Process .\inno.exe -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\InnoBuild'
           if ($p.ExitCode) { throw "Inno Setup $($p.ExitCode)" }
           & C:\InnoBuild\ISCC.exe src\Swatch.iss
           if ($LASTEXITCODE) { throw 'ISCC failed' }
-          $p = Start-Process .\dist\swatch-0.3.28-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
+          $p = Start-Process .\dist\swatch-0.3.29-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
           if ($p.ExitCode) { throw 'Install failed' }
           Get-ChildItem dist/Swatch -File -Recurse | ForEach-Object {
             $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
@@ -101,7 +101,7 @@ jobs:
           '{"name":"Demo","tray":false,"liveReload":{"staticRoot":"сайт","port":18888,"watch":"сайт","extensions":[".html",".css"]}}' | Set-Content "$root\swatch.json" -Encoding utf8NoBOM
           '<body>demo</body>' | Set-Content "$root\сайт\index.html"
           foreach ($dir in @((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')) {
-            foreach ($index in 0..7) {
+            foreach ($index in 0..8) {
               $file = "help-$index.png"
               if ((Get-FileHash "doc/$file").Hash -ne (Get-FileHash "$dir/runtime/doc/$file").Hash) { throw $file }
             }
@@ -153,9 +153,20 @@ jobs:
               if ($LASTEXITCODE -or @(Get-ChildItem $img -Name).Count -ne 1 -or !(Test-Path "$img/PHOTO.png")) { throw 'Cleanup failed' }
               Write-Host "$dir NTFS preview, cleanup and help OK"
             } finally { Pop-Location }
+            Copy-Item doc/help-2.png "$project/art/gallery/Book.PNG"
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><!-- test --><path id="pin" d="M0 0L1 1"/></svg>' | Set-Content "$project/art/gallery/Map.svg" -Encoding utf8NoBOM
+            $options.Remove('thumbnail')
+            $options.thumbnails = @(@{size=64;suffix='-sm'}, @{size=240;suffix='_каталог'})
+            $options.optimizeSvg = $true
+            $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
+            & "$dir/swatch.exe" --task images -c $file
+            if ($LASTEXITCODE -or !(Test-Path "$img/BOOK-sm.png") -or !(Test-Path "$img/BOOK_каталог.avif")) { throw 'Multiple thumbnails failed' }
+            $svg = Get-Content "$img/MAP.svg" -Raw
+            if ($svg -notmatch 'id="pin"' -or $svg -notmatch 'viewBox' -or $svg -match '<!--' -or (Test-Path "$img/MAP.avif")) { throw 'SVG optimization failed' }
+            Write-Host "$dir Multiple thumbnails and SVG OK"
             Write-Host "$dir Images OK"
             $version = & "$dir\swatch.exe" --version
-            if ($version -notmatch '0\.3\.28' -or $LASTEXITCODE) { throw "Wrong version $version" }
+            if ($version -notmatch '0\.3\.29' -or $LASTEXITCODE) { throw "Wrong version $version" }
             & "$dir\swatch.exe" --check-config -c "$root\swatch.json"
             if ($LASTEXITCODE) { throw 'Configuration rejected' }
             $p = Start-Process "$dir\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru

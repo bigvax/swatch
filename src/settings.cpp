@@ -49,6 +49,7 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QRegularExpression>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QGridLayout>
@@ -480,6 +481,7 @@ void showAbout()
         {"Qt\u00a0" + QLibraryInfo::version().toString(), "окна настроек, справки и\u00a0журнала."},
         {"GLib, libevent, libcurl и\u00a0json-c", "обработка событий, HTTP и\u00a0конфигурации."},
         {"QR Code Generator", "QR-коды для предпросмотра в локальной сети."},
+        {"SVGO", "оптимизация векторных изображений SVG."},
         {"Sharp и libvips", "обработка изображений и создание миниатюр."},
         {"KDE\u00a0Breeze", "часть значков интерфейса."}
     };
@@ -536,7 +538,7 @@ void showAbout()
     addLicense("libvips", runtime.filePath("autoprefixer/node_modules/@img/sharp-win32-x64/README.md"));
     addLicense("Node.js", runtime.filePath("autoprefixer/Node.js-LICENSE.txt"));
     addLicense("Node.js", runtime.filePath("../licenses/Node.js-LICENSE.txt"));
-    for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist"), QString("sharp")})
+    for (const QString &component : {QString("autoprefixer"), QString("postcss"), QString("browserslist"), QString("sharp"), QString("svgo")})
         addLicense(component, runtime.filePath("autoprefixer/node_modules/" + component + "/LICENSE"));
     addLicense("Qt\u00a0Base (LGPL\u00a03.0)", runtime.filePath("../licenses/qt6-base/LGPL-3.0-only.txt"));
     const auto updateLicense = [licenseChoice, licenseText] {
@@ -1482,6 +1484,101 @@ private:
         }
     }
 
+    void updateThumbnails()
+    {
+        QStringList sizes;
+        for (const auto &rule : thumbnails) sizes << QString::number(rule.first);
+        imageThumb->setText(sizes.isEmpty() ? "Настроить…" :
+            sizes.size() <= 3 ? sizes.join(", ") + " px…" : QString("Размеров — %1…").arg(sizes.size()));
+        imageThumb->setToolTip("Размеры по длинной стороне и суффиксы файлов");
+    }
+
+    void editThumbnails()
+    {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Миниатюры");
+        dialog.resize(570, 350);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel("Размер по длинной стороне. Маленькие изображения не увеличиваются."));
+        auto *table = new QTableWidget(0, 3);
+        table->setHorizontalHeaderLabels({"Размер", "Суффикс", "Пример имени"});
+        table->setColumnWidth(0, 130);
+        table->setColumnWidth(1, 150);
+        table->horizontalHeader()->setStretchLastSection(true);
+        table->verticalHeader()->hide();
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        layout->addWidget(table);
+        auto append = [table](int size, const QString &suffix) {
+            int row = table->rowCount();
+            table->insertRow(row);
+            auto *pixels = new QSpinBox;
+            pixels->setRange(1, 16384);
+            pixels->setSuffix(" пикс.");
+            pixels->setValue(size);
+            auto *tag = new QLineEdit(suffix);
+            auto *name = new QTableWidgetItem("Photo" + suffix + ".jpg");
+            name->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+            table->setCellWidget(row, 0, pixels);
+            table->setCellWidget(row, 1, tag);
+            table->setItem(row, 2, name);
+            connect(tag, &QLineEdit::textChanged, tag, [name](const QString &text) {
+                name->setText("Photo" + text + ".jpg");
+            });
+            table->setCurrentCell(row, 1);
+        };
+        auto *actions = new QHBoxLayout;
+        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить размер");
+        auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить");
+        actions->addWidget(add);
+        actions->addWidget(remove);
+        actions->addStretch();
+        layout->addLayout(actions);
+        remove->setEnabled(false);
+        connect(table, &QTableWidget::currentCellChanged, &dialog, [remove](int row) { remove->setEnabled(row >= 0); });
+        for (const auto &rule : thumbnails) append(rule.first, rule.second);
+        connect(add, &QPushButton::clicked, &dialog, [=] {
+            int size = 160;
+            QSet<QString> used;
+            for (int i = 0; i < table->rowCount(); ++i) {
+                used.insert(qobject_cast<QLineEdit *>(table->cellWidget(i, 1))->text());
+                size = qMax(size, qMin(16384, 2 * qobject_cast<QSpinBox *>(table->cellWidget(i, 0))->value()));
+            }
+            QString suffix = used.isEmpty() ? "-thumb" : "-" + QString::number(size);
+            const auto base = suffix;
+            for (int n = 2; used.contains(suffix); ++n) suffix = base + "-" + QString::number(n);
+            append(size, suffix);
+        });
+        connect(remove, &QPushButton::clicked, &dialog, [table] { table->removeRow(table->currentRow()); });
+        auto *hint = new QLabel("Допустимы буквы, цифры, дефис и подчёркивание. Чтобы отключить миниатюры, удали все строки.");
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText("Применить");
+        buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+            const QRegularExpression pattern(R"(^[-_\p{L}\p{N}]{1,40}$)");
+            decltype(thumbnails) edited;
+            QSet<QString> used;
+            for (int i = 0; i < table->rowCount(); ++i) {
+                const auto tag = qobject_cast<QLineEdit *>(table->cellWidget(i, 1))->text();
+                if (!pattern.match(tag).hasMatch() || used.contains(tag.toLower())) {
+                    table->setCurrentCell(i, 1);
+                    hint->setText("Укажи уникальный суффикс от 1 до 40 знаков. Разрешены буквы, цифры, дефис и подчёркивание.");
+                    return;
+                }
+                used.insert(tag.toLower());
+                edited.append(qMakePair(qobject_cast<QSpinBox *>(table->cellWidget(i, 0))->value(), tag));
+            }
+            thumbnails = edited;
+            updateThumbnails();
+            dialog.accept();
+        });
+        layout->addWidget(buttons);
+        dialog.exec();
+    }
+
     void addImages(QFormLayout *form, json_object *options)
     {
         auto *head = new QHBoxLayout;
@@ -1521,12 +1618,28 @@ private:
         imageQuality = spin(0, "Качество", "quality", 82, {});
         imageWidth = spin(1, "Макс. ширина", "width", 0, "Без ограничения");
         imageHeight = spin(2, "Макс. высота", "height", 0, "Без ограничения");
-        imageThumb = spin(3, "Миниатюра", "thumbnail", 0, "Не создавать");
-        imageThumb->setToolTip("Размер по длинной стороне. К имени добавляется суффикс «-thumb».");
+        imageThumb = new QPushButton;
+        imageThumb->setAccessibleName("Миниатюры");
+        sizes->addWidget(new QLabel("Миниатюры"), 0, 3);
+        sizes->addWidget(imageThumb, 1, 3);
+        sizes->setColumnStretch(3, 1);
+        auto *rules = member(options, "thumbnails");
+        if (json_object_is_type(rules, json_type_array)) {
+            for (size_t i = 0; i < json_object_array_length(rules); ++i) {
+                auto *rule = json_object_array_get_idx(rules, i);
+                thumbnails.append(qMakePair(json_object_get_int(member(rule, "size")), stringValue(member(rule, "suffix"))));
+            }
+        } else if (int size = json_object_get_int(member(options, "thumbnail"))) {
+            thumbnails.append(qMakePair(size, QString("-thumb")));
+        }
+        updateThumbnails();
+        connect(imageThumb, &QPushButton::clicked, this, &SettingsDialog::editThumbnails);
         fields->addRow(sizes);
         imageExclude = listField(fields, "Исключённые пути", listText(member(options, "exclude")));
         imageExclude->setMaximumHeight(50);
         imageExclude->setPlaceholderText("Относительно исходной папки, по одному пути на строку");
+        optimizeSvg = checkbox(fields, "Оптимизировать SVG без миниатюр и смены формата",
+                               json_object_get_boolean(member(options, "optimizeSvg")));
         addImagePermissions(fields, options);
         fields->addRow(new QLabel("<b>Очистка после успешной обработки</b>"));
         auto cleanup = [fields, options](const char *key, const QString &label) {
@@ -1808,7 +1921,15 @@ private:
             json_object_object_add(images, "quality", json_object_new_int(imageQuality->value()));
             json_object_object_add(images, "width", json_object_new_int(imageWidth->value()));
             json_object_object_add(images, "height", json_object_new_int(imageHeight->value()));
-            json_object_object_add(images, "thumbnail", json_object_new_int(imageThumb->value()));
+            auto *sizes = json_object_new_array();
+            for (const auto &entry : thumbnails) {
+                auto *size = json_object_new_object();
+                json_object_object_add(size, "size", json_object_new_int(entry.first));
+                json_object_object_add(size, "suffix", jsonString(entry.second));
+                json_object_array_add(sizes, size);
+            }
+            json_object_object_add(images, "thumbnails", sizes);
+            json_object_object_add(images, "optimizeSvg", json_object_new_boolean(optimizeSvg->isChecked()));
             json_object_object_add(images, "exclude", jsonList(imageExclude));
             json_object_object_add(images, "removeStale", json_object_new_boolean(removeStale->isChecked()));
             json_object_object_add(images, "removeRenamed", json_object_new_boolean(removeRenamed->isChecked()));
@@ -1984,7 +2105,10 @@ private:
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
-                if (qstrcmp(key, "images") == 0) json_object_object_del(previous, "format");
+                if (qstrcmp(key, "images") == 0) {
+                    json_object_object_del(previous, "format");
+                    if (member(previous, "thumbnails")) json_object_object_del(previous, "thumbnail");
+                }
                 if (qstrcmp(key, "liveReload") == 0) {
                     json_object_object_del(previous, member(value, "staticRoot") ? "proxy" : "staticRoot");
                     for (const char *kind : {"staticRoutes", "proxyRoutes"})
@@ -2064,7 +2188,10 @@ private:
     QCheckBox *imagesEnabled, *imageWatch, *removeStale, *removeRenamed, *removeMissing;
     QLineEdit *imageInput, *imageOutput;
     QTableWidget *imageRules;
-    QSpinBox *imageQuality, *imageWidth, *imageHeight, *imageThumb;
+    QSpinBox *imageQuality, *imageWidth, *imageHeight;
+    QPushButton *imageThumb;
+    QCheckBox *optimizeSvg;
+    QList<QPair<int, QString>> thumbnails;
     QPlainTextEdit *imageExclude;
     QCheckBox *jsEnabled, *jsMinify, *jsMap;
     QComboBox *jsMode;

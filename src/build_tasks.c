@@ -33,7 +33,7 @@ struct build_task {
     GCancellable *read_cancel;
     gint64 deadline;
     int lock, status;
-    gboolean stopping, exited;
+    gboolean stopping, exited, optimize_svg;
 };
 
 struct build_tasks {
@@ -199,6 +199,27 @@ static gboolean read_images(struct build_tasks *tasks, json_object *options,
             return FALSE;
         }
     }
+    if (json_object_object_get_ex(options, "thumbnails", &item)) {
+        if (!json_object_is_type(item, json_type_array) || json_object_get_int(json_object_object_get(options, "thumbnail"))) {
+            *error = g_strdup("Используй либо массив images.thumbnails, либо размер images.thumbnail.");
+            return FALSE;
+        }
+        g_autoptr(GHashTable) used = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+        for (size_t i = 0; i < json_object_array_length(item); ++i) {
+            json_object *row = json_object_array_get_idx(item, i);
+            json_object *size = json_object_object_get(row, "size");
+            json_object *suffix = json_object_object_get(row, "suffix");
+            const char *text = readable_string(suffix) ? json_object_get_string(suffix) : "";
+            gboolean valid = *text && g_utf8_strlen(text, -1) <= 40;
+            for (const char *c = text; valid && *c; c = g_utf8_next_char(c))
+                valid = *c == '-' || *c == '_' || g_unichar_isalnum(g_utf8_get_char(c));
+            if (!valid || !json_object_is_type(size, json_type_int) || json_object_get_int(size) < 1 ||
+                json_object_get_int(size) > 16384 || !g_hash_table_add(used, g_utf8_strdown(text, -1))) {
+                *error = g_strdup_printf("Миниатюра %zu. Укажи размер от 1 до 16384 и уникальный суффикс до 40 знаков из букв, цифр, дефиса и подчёркивания.", i + 1);
+                return FALSE;
+            }
+        }
+    }
     if (json_object_object_get_ex(options, "caseFolders", &item)) {
         if (!json_object_is_type(item, json_type_object)) {
             *error = g_strdup("В images.caseFolders ожидаются правила регистра по папкам.");
@@ -259,14 +280,15 @@ static gboolean read_images(struct build_tasks *tasks, json_object *options,
         *error = g_strdup("В images.watch укажи true или false.");
         return FALSE;
     }
-    const char *cleanup[] = {"removeStale", "removeRenamed", "removeMissing"};
-    for (size_t i = 0; i < G_N_ELEMENTS(cleanup); i++) {
-        if (json_object_object_get_ex(options, cleanup[i], &item) && !json_object_is_type(item, json_type_boolean)) {
-            *error = g_strdup_printf("В images.%s укажи true или false.", cleanup[i]);
+    const char *flags[] = {"optimizeSvg", "removeStale", "removeRenamed", "removeMissing"};
+    for (size_t i = 0; i < G_N_ELEMENTS(flags); i++) {
+        if (json_object_object_get_ex(options, flags[i], &item) && !json_object_is_type(item, json_type_boolean)) {
+            *error = g_strdup_printf("В images.%s укажи true или false.", flags[i]);
             return FALSE;
         }
     }
     struct build_task *task = tasks->images = new_task(tasks, "images");
+    task->optimize_svg = json_object_get_boolean(json_object_object_get(options, "optimizeSvg"));
     if (!json_object_object_get_ex(options, "watch", &item) || json_object_get_boolean(item)) {
         task->paths = g_new0(char *, 2);
         task->paths[0] = g_steal_pointer(&src);
@@ -411,7 +433,7 @@ static gboolean matches(const struct build_task *task, const char *path, gboolea
         const char *ext = strrchr(path, '.');
         const char *types[] = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", NULL};
         g_autofree char *suffix = ext ? g_ascii_strdown(ext, -1) : NULL;
-        if (!suffix || !g_strv_contains(types, suffix)) return FALSE;
+        if (!suffix || (!g_strv_contains(types, suffix) && !(task->optimize_svg && !strcmp(suffix, ".svg")))) return FALSE;
     }
     if (task->js_output && !directory &&
         (!strcmp(path, task->js_output) || !strcmp(path, task->js_map)))

@@ -48,24 +48,54 @@ function changeCase(value, mode, rule) {
     return result;
 }
 
-function resultName(rel, suffix, small, rule) {
+function validSuffix(value) {
+    return typeof value === 'string' && /^[-_\p{L}\p{N}]{1,40}$/u.test(value);
+}
+
+function thumbnailRules(options) {
+    const rules = options.thumbnails ?? (options.thumbnail ? [{size: options.thumbnail, suffix: '-thumb'}] : []);
+    const used = new Set();
+    for (const {size, suffix} of rules) {
+        if (!Number.isInteger(size) || size < 1 || size > 16384 || !validSuffix(suffix) ||
+            used.has(suffix.toLowerCase())) throw Error('Проверь размеры и суффиксы миниатюр.');
+        used.add(suffix.toLowerCase());
+    }
+    return rules;
+}
+
+// Keep public IDs, viewBox, CSS, scripts, metadata, geometry and text intact.
+function optimizeVector(data) {
+    const xml = new TextDecoder('utf-8', {fatal: true}).decode(data);
+    if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw Error('SVG с DTD не поддерживается');
+    const result = require('svgo').optimize(xml, {plugins: [
+        {name: 'checkRoot', fn: () => ({root: {enter(node) {
+            const elements = node.children.filter(n => n.type === 'element');
+            if (elements.length !== 1 || elements[0].name !== 'svg') throw Error('Ожидался документ SVG');
+        }}})},
+        {name: 'removeComments', params: {preservePatterns: [/^!/, /copyright|license|лиценз|©/i]}}
+    ]});
+    const output = Buffer.from(result.data);
+    return output.length < data.length ? output : data;
+}
+
+function resultName(rel, suffix, tag, rule) {
     const prefix = rel.slice(0, rel.lastIndexOf('/') + 1);
     const stem = rel.slice(prefix.length, -path.extname(rel).length);
-    return prefix + changeCase(stem, rule.name, rule) + (small ? '-thumb.' : '.') +
+    return prefix + changeCase(stem, rule.name, rule) + tag + '.' +
         changeCase(suffix.slice(1), rule.extension, rule);
 }
 
 // Only accept names obtainable from this source, in the same directory.
 // Never pass a manifest key to unlink. Match an actual directory entry instead.
-function candidate(rel, name) {
+function candidate(rel, name, tag) {
     if (path.posix.dirname(rel) !== path.posix.dirname(name)) return;
     const src = path.posix.parse(rel), dst = path.posix.parse(name);
     const ext = src.ext.toLowerCase(), suffix = dst.ext.toLowerCase();
     if (suffix !== ext && !['.webp', '.avif'].includes(suffix)) return;
     const fold = value => value.toUpperCase().toLowerCase();
-    if (fold(src.name) === fold(dst.name)) return {small: false, suffix: suffix === ext ? src.ext : suffix};
-    if (fold(src.name + '-thumb') === fold(dst.name))
-        return {small: true, suffix: suffix === ext ? src.ext : suffix};
+    if (fold(src.name) === fold(dst.name)) return {tag: '', suffix: suffix === ext ? src.ext : suffix};
+    if (validSuffix(tag) && fold(src.name + tag) === fold(dst.name))
+        return {tag, suffix: suffix === ext ? src.ext : suffix};
 }
 
 async function pruneCopies({src, dest, options, plans, state, ignored, sources, preview, report}) {
@@ -78,8 +108,9 @@ async function pruneCopies({src, dest, options, plans, state, ignored, sources, 
     for (const [id, prev] of state) {
         if (plans.has(id) || prev?.input !== input || typeof prev.rel !== 'string') continue;
         const {rel} = prev;
-        if (!/\.(jpe?g|png|gif|webp|avif)$/i.test(rel) || ignored(rel) ||
+        if (!/\.(jpe?g|png|gif|webp|avif|svg)$/i.test(rel) || ignored(rel) ||
             rel.split('/').some(part => !part || part.startsWith('.') || part === 'node_modules' || /[:\\]/.test(part))) continue;
+        if (/\.svg$/i.test(rel) && !options.optimizeSvg) continue;
         const source = sources.get(rel);
         if (!source && !removeMissing) continue;
         const dir = path.posix.dirname(rel);
@@ -104,14 +135,14 @@ async function pruneCopies({src, dest, options, plans, state, ignored, sources, 
         }
         const name = folders.get(dir).get(id);
         if (!name || (prev.name && prev.name !== name)) continue;
-        const match = candidate(rel, name);
+        const match = candidate(rel, name, prev.tag ?? '-thumb');
         if (!match) continue;
-        const primary = !match.small && match.suffix === path.extname(rel);
+        const primary = !match.tag && match.suffix === path.extname(rel);
         let reason;
         if (!source) {
             if (primary) continue;
             reason = 'Исходник удалён';
-        } else if (key(resultName(rel, match.suffix, match.small, source.rule)) !== id) {
+        } else if (key(resultName(rel, match.suffix, match.tag, source.rule)) !== id) {
             if (!removeRenamed) continue;
             reason = 'Смена регистра';
         } else {
@@ -140,7 +171,8 @@ async function main(options, preview) {
         if (preview) console.log(JSON.stringify([action, name, reason]));
     };
     const {input, output, convertFolders = {}, caseFolders = {}, quality = 82, width = 0, height = 0,
-           thumbnail = 0, exclude = []} = options;
+           optimizeSvg = false, exclude = []} = options;
+    const thumbs = thumbnailRules(options);
     const root = await fs.realpath('.');
     const src = await directory(root, input, false);
     const dest = await directory(root, output, false, true);
@@ -160,23 +192,25 @@ async function main(options, preview) {
             if (entry.name.startsWith('.') || entry.name === 'node_modules' ||
                 ignored(rel)) continue;
             if (entry.isDirectory()) { await scan(path.join(dir, entry.name), rel + '/'); continue; }
-            if (!entry.isFile() || !/\.(jpe?g|png|gif|webp|avif)$/i.test(rel)) continue;
+            if (!entry.isFile() || !/\.(jpe?g|png|gif|webp|avif|svg)$/i.test(rel)) continue;
             const ext = path.extname(rel);
+            const vector = ext.toLowerCase() === '.svg';
+            if (vector && !optimizeSvg) continue;
             const folder = prefix ? input + '/' + prefix.slice(0, -1) : input;
             const rule = Object.hasOwn(caseFolders, folder) ? caseFolders[folder] : {};
             sources.set(rel, {rule});
             const extra = Object.hasOwn(convertFolders, folder) ? convertFolders[folder] : null;
-            const formats = new Map([[ext, 'original']]);
-            if (['webp', 'webp-lossless', 'avif'].includes(extra)) {
+            const formats = new Map([[ext, vector ? 'svg' : 'original']]);
+            if (!vector && ['webp', 'webp-lossless', 'avif'].includes(extra)) {
                 const suffix = extra === 'avif' ? '.avif' : '.webp';
                 if (ext.toLowerCase() !== suffix) formats.set(suffix, extra);
             }
             for (const [suffix, format] of formats) {
-                for (const small of thumbnail ? [false, true] : [false]) {
-                    const name = resultName(rel, suffix, small, rule);
+                for (const {size, suffix: tag} of [{size: 0, suffix: ''}, ...(vector ? [] : thumbs)]) {
+                    const name = resultName(rel, suffix, tag, rule);
                     const id = key(name);
                     if (plans.has(id)) throw Error('Несколько исходников для ' + name);
-                    plans.set(id, {rel, name, small, format, rule});
+                    plans.set(id, {rel, name, tag, size, format, rule});
                 }
             }
         }
@@ -184,7 +218,7 @@ async function main(options, preview) {
     await scan(src, '');
     if (!preview) await directory(root, output, true);
     let done = 0, skipped = 0, failed = 0;
-    for (const [id, {rel, name, small, format, rule}] of plans) {
+    for (const [id, {rel, name, tag, size, format, rule}] of plans) {
         try {
             const folder = path.posix.dirname(name);
             if (folder !== '.') await directory(dest, folder, !preview, preview);
@@ -194,31 +228,41 @@ async function main(options, preview) {
             if (info && (!info.isFile() || prev?.input !== input || prev.rel !== rel || prev.digest !== hash(await fs.readFile(target))))
                 throw Error('Файл уже существует или изменён вручную: ' + name);
             const data = await fs.readFile(path.join(src, rel));
-            const w = small ? thumbnail : width, h = small ? thumbnail : height;
-            const signature = hash(JSON.stringify([hash(data), format, quality, w, h, sharp.versions.sharp]));
+            const w = size || width, h = size || height;
+            const signature = format === 'svg' ? hash('svg-v1:' + hash(data)) :
+                hash(JSON.stringify([hash(data), format, quality, w, h, sharp.versions.sharp]));
             if (info && prev.signature === signature && (prev.name === name || (!prev.name && !Object.keys(rule).length))) { skipped++; continue; }
-            const image = sharp(data, {animated: true, limitInputPixels: 100000000});
-            const meta = await image.metadata();
-            const type = format === 'original' ? path.extname(rel).slice(1).toLowerCase().replace(/^jpg$/, 'jpeg') : format === 'webp-lossless' ? 'webp' : format;
-            const original = path.extname(rel).slice(1).toLowerCase().replace(/^jpg$/, 'jpeg');
-            if (original === 'avif' ? meta.format !== 'heif' || meta.compression !== 'av1' : meta.format !== original)
-                throw Error('Содержимое файла не соответствует расширению');
-            if (meta.pages > 1 && !['webp','gif'].includes(type)) throw Error('Для анимации выбери WebP или GIF');
-            if (preview) {
-                report(info ? 'Обновить' : 'Создать', name, rel);
-                continue;
+            let result;
+            if (format === 'svg') {
+                result = optimizeVector(data);
+                if (preview) {
+                    report(info ? 'Обновить' : 'Создать', name, rel);
+                    continue;
+                }
+            } else {
+                const image = sharp(data, {animated: true, limitInputPixels: 100000000});
+                const meta = await image.metadata();
+                const type = format === 'original' ? path.extname(rel).slice(1).toLowerCase().replace(/^jpg$/, 'jpeg') : format === 'webp-lossless' ? 'webp' : format;
+                const original = path.extname(rel).slice(1).toLowerCase().replace(/^jpg$/, 'jpeg');
+                if (original === 'avif' ? meta.format !== 'heif' || meta.compression !== 'av1' : meta.format !== original)
+                    throw Error('Содержимое файла не соответствует расширению');
+                if (meta.pages > 1 && !['webp','gif'].includes(type)) throw Error('Для анимации выбери WebP или GIF');
+                if (preview) {
+                    report(info ? 'Обновить' : 'Создать', name, rel);
+                    continue;
+                }
+                if (!(meta.pages > 1)) image.rotate();
+                if (w || h) image.resize(w || null, h || null, {fit: 'inside', withoutEnlargement: true});
+                if (type === 'png') image.png({compressionLevel: 9});
+                else if (type === 'gif') image.gif();
+                else if (format === 'webp-lossless') image.webp({lossless: true});
+                else image[type]({quality});
+                result = await image.toBuffer();
             }
-            if (!(meta.pages > 1)) image.rotate();
-            if (w || h) image.resize(w || null, h || null, {fit: 'inside', withoutEnlargement: true});
-            if (type === 'png') image.png({compressionLevel: 9});
-            else if (type === 'gif') image.gif();
-            else if (format === 'webp-lossless') image.webp({lossless: true});
-            else image[type]({quality});
-            const result = await image.toBuffer();
             if (info && hash(await fs.readFile(target)) !== prev.digest)
                 throw Error('Файл изменён во время сборки: ' + name);
             await write(target, result, !!info);
-            state.set(id, {input, rel, name, signature, digest: hash(result)});
+            state.set(id, {input, rel, name, tag, signature, digest: hash(result)});
             done++;
         } catch (e) {
             failed++;
