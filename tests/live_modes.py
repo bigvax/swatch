@@ -37,7 +37,10 @@ def exercise(mode):
         if mode == 'invalid':
             assert subprocess.run([*cmd, '--check-config']).returncode != 0
             return
-        proc = subprocess.Popen(cmd)
+        # Keep the compiler diagnostics so a slow runner cannot race the repair.
+        log = root / "watcher.log"
+        with log.open("wb") as output:
+            proc = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
         try:
             for _ in range(200):
@@ -72,11 +75,22 @@ def exercise(mode):
             css.write_text("body{margin:0}")
             expect(b"css" if mode == 'styles' else b"soft")
             scss.write_text("body { color: ")
+            failed = "Error: Сборка SCSS" if sys.platform == "win32" else "Ошибка сборки:"
+            for _ in range(200):
+                if failed.encode() in log.read_bytes():
+                    break
+                assert proc.poll() is None
+                time.sleep(.05)
+            else:
+                raise TimeoutError("Missing Sass failure diagnostic")
             assert not select.select([conn.sock], [], [], .8)[0], "Unexpected reload on Sass failure"
             scss.write_text("body { color: purple; }")
             expect(b"soft" if mode == 'page' else b"css")
             stream.close()
             print("Live Reload mode OK", mode or "legacy")
+        except Exception:
+            print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+            raise
         finally:
             conn.close()
             proc.terminate()
