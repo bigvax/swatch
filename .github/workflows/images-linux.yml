@@ -1,8 +1,7 @@
 name: Linux packages
 on:
   workflow_dispatch:
-  push:
-    branches: [release/v0.3.33, feature/check-updates]
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -35,15 +34,16 @@ jobs:
           python3 tests/log_mirror.py
           python3 tests/static_site.py
           python3 tests/live_modes.py
-          bash src/package-tar.sh 0.3.33
-          bash src/package-deb.sh 0.3.33-1
+          version=$(head -n1 doc/README.md | cut -d" " -f3)
+          bash src/package-tar.sh "$version"
+          bash src/package-deb.sh "$version-1"
           dpkg-deb -x dist/*.deb /tmp/deb
           tar xzf dist/*.tar.gz -C /tmp
           for docs in /tmp/swatch/doc /tmp/deb/usr/share/doc/swatch-site; do
             for file in doc/help-*.png doc/help.md; do cmp "$file" "$docs/${file##*/}"; done
           done
           for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
-            "$dir/swatch" --version | grep -F 0.3.33
+            "$dir/swatch" --version | grep -Fx "Swatch $version"
             cp build/image-dialog "$dir/"
             QT_QPA_PLATFORM=offscreen timeout 60 "$dir/image-dialog"
             SWATCH_BINARY="$dir/swatch" python3 tests/images.py

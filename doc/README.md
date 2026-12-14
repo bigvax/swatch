@@ -1,8 +1,8 @@
-# Swatch 0.3.33
+# Swatch 0.3.34
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.33](https://github.com/bigvax/swatch/releases/tag/v0.3.33) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.34](https://github.com/bigvax/swatch/releases/tag/v0.3.34) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.33/swatch-0.3.33-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.33/swatch-0.3.33-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.34/swatch-0.3.34-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.34/swatch-0.3.34-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.33-1_amd64.deb
+sudo apt install ./swatch-site_0.3.34-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -564,3 +564,11 @@ sudo apt install build-essential pkg-config libjson-c-dev libevent-dev \
 `cargo build --locked --release --manifest-path c/Cargo.toml` в репозитории
 Lightning CSS и скопируй `target/release/liblightningcss_c_bindings.so`
 в `src/vendor/lib/`, а `c/lightningcss.h` — в `src/`. Затем запусти `make`.
+
+## Публикация релиза
+
+Версию задаёт первая строка doc/README.md. Обновите ссылки в обоих README, резервную версию в src/Swatch.iss и добавьте в начало doc/CHANGELOG.md раздел с номером выпуска и описанием изменений.
+
+После отправки ветки feature/* или release/* GitHub Actions собирает и проверяет четыре пакета. После успешной проверки влейте изменения в main и отправьте тег вида vX.Y.Z на соответствующий коммит. Задание Swatch release повторит сборку, загрузит пакеты в черновик, скачает их для проверки SHA-256 и опубликует выпуск.
+
+Для повторной проверки ветки запустите Swatch release вручную. Для публикации выберите тег. Если тег создан через GITHUB_TOKEN, запуск для тега нужно вызвать явно. Существующий релиз не перезаписывается. Если проверка черновика прервалась, проверьте и удалите незавершённый черновик перед повторным запуском, сохранив тег.
