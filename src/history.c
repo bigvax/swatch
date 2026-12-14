@@ -39,7 +39,7 @@ void history_stop(struct history *history)
     *history = (struct history){0};
 }
 
-static bool mirror(struct history *history, int index)
+static bool mirror(struct history *history, int index, const char *viewer, const char *config)
 {
     int fd = STDOUT_FILENO + index;
     int saved = fcntl(fd, F_DUPFD_CLOEXEC, 3);
@@ -59,8 +59,8 @@ static bool mirror(struct history *history, int index)
             error = posix_spawn_file_actions_adddup2(&spawn, saved, STDOUT_FILENO);
         if (!error) {
             extern char **environ;
-            char *args[] = {"tee", "-ia", "--output-error=warn-nopipe", "--", history->path, NULL};
-            error = posix_spawnp(&child, args[0], &spawn, NULL, args, environ);
+            char *args[] = {(char *)viewer, "--mirror", history->path, (char *)config, NULL};
+            error = posix_spawn(&child, args[0], &spawn, NULL, args, environ);
         }
         posix_spawn_file_actions_destroy(&spawn);
     }
@@ -84,7 +84,7 @@ char *history_path(const char *unit)
     return g_build_filename(g_get_user_state_dir(), "swatch", filename, NULL);
 }
 
-void history_start(struct history *history, const char *unit)
+void history_start(struct history *history, const char *unit, const char *config)
 {
     history->path = history_path(unit);
     g_autofree char *directory = g_path_get_dirname(history->path);
@@ -95,7 +95,10 @@ void history_start(struct history *history, const char *unit)
             bool regular = fstat(log, &info) == 0 && S_ISREG(info.st_mode);
             close(log);
             fflush(NULL);
-            if (regular && mirror(history, 0) && mirror(history, 1))
+            g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+            g_autofree char *dir = exe ? g_path_get_dirname(exe) : NULL;
+            g_autofree char *viewer = dir ? g_build_filename(dir, "swatch-log", NULL) : NULL;
+            if (regular && viewer && mirror(history, 0, viewer, config) && mirror(history, 1, viewer, config))
                 return;
         }
     }

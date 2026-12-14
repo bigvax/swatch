@@ -73,6 +73,7 @@
 #include "lan.h"
 #include "settings_protocol.h"
 #include "settings_json.h"
+#include "project_log.h"
 #include "vendor/qrcodegen/qrcodegen.h"
 
 namespace {
@@ -968,6 +969,45 @@ public:
                 phpErrorLog->setText(relative.startsWith("../") ? selected : relative);
             }
         });
+        const auto limits = swatch::LogLimits::from(config);
+        auto *historyRow = new QHBoxLayout;
+        historyRow->setSpacing(6);
+        auto addLimit = [historyRow](const QString &label, int minValue, int maxValue,
+                                     int value, const QString &tip) {
+            auto *box = new QSpinBox;
+            box->setRange(minValue, maxValue);
+            box->setValue(value);
+            box->setToolTip(tip);
+            auto *caption = new QLabel(label);
+            caption->setBuddy(box);
+            caption->setToolTip(tip);
+            historyRow->addWidget(caption);
+            historyRow->addWidget(box);
+            historyRow->addSpacing(14);
+            return box;
+        };
+        logRows = addLimit("Строк в окне", 100, 50000, limits.rows,
+                           "Сколько последних записей оставлять в открытом окне журнала.");
+        logRows->setSingleStep(100);
+        logSize = addLimit("Размер файла", 1, 100, limits.mib,
+                           "При превышении лимита Swatch начинает новый файл журнала проекта.");
+        logSize->setSuffix(" МиБ");
+        logArchives = addLimit("Архивов", 0, swatch::LogLimits::MaxArchives, limits.archives,
+                               "0 — начинать новый файл без сохранения предыдущего. Журналы PHP и Nginx не изменяются.");
+        historyRow->addStretch();
+        advanced->addRow("Журнал Swatch", historyRow);
+        auto *estimate = new QLabel;
+        estimate->setWordWrap(true);
+        auto updateEstimate = [this, estimate] {
+            estimate->setText(logArchives->value()
+                ? QString("Текущий файл и архивы займут до %1 МиБ. При заполнении удаляется самый старый архив.")
+                      .arg(logSize->value() * (1 + logArchives->value()))
+                : QString("При заполнении файл очищается. Предыдущие архивы будут удалены."));
+        };
+        connect(logSize, &QSpinBox::valueChanged, estimate, updateEstimate);
+        connect(logArchives, &QSpinBox::valueChanged, estimate, updateEstimate);
+        updateEstimate();
+        advanced->addRow("", estimate);
         warnings = listField(advanced, "Скрывать предупреждения Sass", listText(member(config, "silenceDeprecations")));
         auto *postPage = new SettingsPage(true, true);
         tabs->addTab(postPage, breezeIcon("view-filter"), "Постобработка");
@@ -1923,6 +1963,9 @@ private:
         json_object_object_add(obj, "cssIndentTabs", json_object_new_int(indentTabs->value()));
         json_object_object_add(obj, "cssProcessor", jsonString(processor->currentData().toString()));
         json_object_object_add(obj, "sourceMap", json_object_new_boolean(sourceMap->isChecked()));
+        json_object_object_add(obj, "logMaxRows", json_object_new_int(logRows->value()));
+        json_object_object_add(obj, "logMaxMiB", json_object_new_int(logSize->value()));
+        json_object_object_add(obj, "logArchives", json_object_new_int(logArchives->value()));
         json_object_object_add(obj, "phpErrorLog", jsonString(phpErrorLog->text()));
         json_object_object_add(obj, "notifications", json_object_new_boolean(notifications->isChecked()));
         json_object_object_add(obj, "errorNotifications", json_object_new_boolean(errorNotifications->isChecked()));
@@ -2228,6 +2271,7 @@ private:
     QTableWidget *targets, *tasks;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
     QCheckBox *sourceMap, *live, *lan, *notifications, *errorNotifications, *tray, *removePrefixes;
+    QSpinBox *logRows, *logSize, *logArchives;
     QSpinBox *port, *indentWidth, *indentTabs;
     QPlainTextEdit *extensions, *ignore, *warnings, *browsers, *autoBrowsers;
 };

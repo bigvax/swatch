@@ -1,8 +1,8 @@
-# Swatch 0.3.30
+# Swatch 0.3.31
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.30](https://github.com/bigvax/swatch/releases/tag/v0.3.30) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.31](https://github.com/bigvax/swatch/releases/tag/v0.3.31) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.30/swatch-0.3.30-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.30/swatch-0.3.30-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.31/swatch-0.3.31-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.31/swatch-0.3.31-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.30-1_amd64.deb
+sudo apt install ./swatch-site_0.3.31-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -272,7 +272,7 @@ Swatch проверен на Lubuntu 26.10 с LXQt и Xubuntu 26.10 с **Xfce**.
 отмеченные записи из журнала проекта и пересчитывает номера оставшихся строк
 с единицы. «Очистить журнал» охватывает всю
 историю, включая скрытые фильтром записи, и обнуляет собственный файл истории
-Swatch. Внешние журналы systemd, PHP и Nginx хранятся у их владельцев. Swatch
+Swatch и удаляет его архивы. Внешние журналы systemd, PHP и Nginx хранятся у их владельцев. Swatch
 запоминает удалённые записи и показывает новые по мере поступления.
 Клик по строке открывает её подробности. В диагностике Sass можно посмотреть
 фрагмент исходника, а в ошибках PHP — стек вызовов, если PHP записал его в файл.
@@ -282,7 +282,13 @@ Swatch. Внешние журналы systemd, PHP и Nginx хранятся у 
 так и журнал ошибок Nginx с сообщениями FastCGI. Swatch отслеживает новые
 ошибки, даже когда окно журнала закрыто.
 
-Окно хранит до 5000 строк. История фоновой службы хранится в журнале
+В разделе «Дополнительно» настрой [журнал Swatch](help.md#дополнительно).
+По умолчанию окно хранит до 5000 строк (`logMaxRows`), размер текущего файла ограничен
+5 МиБ (`logMaxMiB`), рядом хранятся три предыдущих файла (`logArchives`).
+При уменьшении числа архивов лишние копии удаляются при следующей записи.
+Значение 0 отключает хранение архивов. На Windows файлы лежат в `%LOCALAPPDATA%\Swatch`.
+
+В Linux история фоновой службы хранится в журнале
 systemd. При запуске в терминале Swatch сохраняет вывод и ошибки
 в `$XDG_STATE_HOME/swatch/` (по умолчанию `~/.local/state/swatch/`).
 

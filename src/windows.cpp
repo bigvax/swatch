@@ -1,6 +1,7 @@
 #include "build_tasks.h"
 #include "breeze_icons.h"
 #include "settings_json.h"
+#include "project_log.h"
 #include "settings_protocol.h"
 #include "php_log_watch.h"
 
@@ -85,6 +86,7 @@ struct Project {
     bool notifications = false;
     bool errorNotifications = true;
     QByteArray phpLog;
+    LogLimits logLimits;
     bool tray = true;
     QStringList warnings;
     QList<Target> targets;
@@ -358,6 +360,7 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         }
         data.errorNotifications = json_object_get_boolean(option);
     }
+    data.logLimits = LogLimits::from(config.get());
     const QString phpLog = stringValue(field("phpErrorLog"));
     if (!phpLog.isEmpty())
         data.phpLog = absolutePath(data.directory, phpLog).toUtf8();
@@ -676,19 +679,17 @@ QString chooseProject()
     }
 }
 
-void writeProjectLog(const QString &path, const QString &message)
+void writeProjectLog(const QString &path, const QString &message, const LogLimits &limits)
 {
-    QFile file(path);
-    if (file.open(QIODevice::WriteOnly | QIODevice::Append)) {
-        const auto now = QDateTime::currentDateTime();
-        const QByteArray prefix = now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate).toLatin1() + '\t';
-        QByteArray entries;
-        for (const auto &line : message.split('\n')) {
-            if (!line.isEmpty())
-                entries += prefix + line.toUtf8() + '\n';
-        }
-        file.write(entries);
+    const auto now = QDateTime::currentDateTime();
+    const QByteArray prefix = now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate).toLatin1() + '\t';
+    QByteArray entries;
+    for (const auto &line : message.split('\n')) {
+        if (!line.isEmpty())
+            entries += prefix + line.toUtf8() + '\n';
     }
+    if (!appendLog(path, entries, limits))
+        out("Не удалось записать журнал проекта.", stderr);
     if (!message.trimmed().isEmpty())
         out(message.trimmed());
 }
@@ -956,7 +957,7 @@ private:
 
     void log(const QString &message)
     {
-        writeProjectLog(logPath(), message);
+        writeProjectLog(logPath(), message, project.logLimits);
     }
 
     static void taskLog(const char *message, void *data)
@@ -1371,13 +1372,15 @@ int main(int argc, char **argv)
             out("Не удалось открыть журнал проекта.", stderr);
             return 1;
         }
+        struct TaskLog { QString path; LogLimits limits; } taskLog{logPath, project.logLimits};
         const auto writeTaskLog = [](const char *message, void *data) {
-            writeProjectLog(*static_cast<const QString *>(data), QString::fromUtf8(message));
+            const auto &log = *static_cast<const TaskLog *>(data);
+            writeProjectLog(log.path, QString::fromUtf8(message), log.limits);
         };
         if (runTask)
             return build_tasks_run(project.tasks.get(), cli.value("task").toUtf8().constData(),
-                                   writeTaskLog, &logPath, nullptr);
-        const int js = build_tasks_run_builtin(project.tasks.get(), writeTaskLog, &logPath, nullptr);
+                                   writeTaskLog, &taskLog, nullptr);
+        const int js = build_tasks_run_builtin(project.tasks.get(), writeTaskLog, &taskLog, nullptr);
         return css || js ? 1 : 0;
     }
 
