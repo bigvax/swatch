@@ -12,10 +12,12 @@
 
 - [x] Изображения — несколько размеров миниатюр, настраиваемые суффиксы и оптимизация SVG.
 
-## В разработке
+## 0.3.30
+
+[Linux](https://github.com/bigvax/swatch/actions/runs/49217131429) · [Windows](https://github.com/bigvax/swatch/actions/runs/49217131421)
 
 - [x] Live Reload — выбор режима для CSS и SCSS, проверка событий в Linux.
-- [ ] Проверить режимы Live Reload в Windows.
+- [x] Проверить режимы Live Reload в Windows (ZIP и Inno Setup).
 
 ## Идеи для следующих версий
 
