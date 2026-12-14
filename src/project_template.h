@@ -39,7 +39,7 @@ inline QMap<QString, QString> projectSamples()
 inline bool makePortable(json_object *cfg, const QDir &base, QString &error)
 {
     if (!json_object_is_type(cfg, json_type_object) ||
-        !(member(cfg, "targets") || member(cfg, "liveReload") || member(cfg, "images") ||
+        !(member(cfg, "targets") || member(cfg, "liveReload") || member(cfg, "images") || member(cfg, "disabledImages") ||
           member(cfg, "javascript") || member(cfg, "tasks") || member(cfg, "watch"))) {
         error = "Выбери настройки одного проекта Swatch.";
         return false;
@@ -81,8 +81,10 @@ inline bool makePortable(json_object *cfg, const QDir &base, QString &error)
     field(js, "entry");
     field(js, "output");
     paths(js);
-    field(member(cfg, "images"), "input");
-    field(member(cfg, "images"), "output");
+    for (const auto *section : {"images", "disabledImages"}) {
+        field(member(cfg, section), "input");
+        field(member(cfg, section), "output");
+    }
     if (auto *tasks = member(cfg, "tasks"); json_object_is_type(tasks, json_type_object)) {
         json_object_object_foreach(tasks, key, task) {
             (void)key;
@@ -122,8 +124,9 @@ inline void prepareSample(json_object *cfg, const QString &name, bool tasks)
             json_object_object_add(obj, key, json_object_new_boolean(false));
     };
     disable(member(cfg, "liveReload"), "lan");
-    for (const auto *key : {"removeStale", "removeMissing", "removeRenamed"})
-        disable(member(cfg, "images"), key);
+    for (const auto *section : {"images", "disabledImages"})
+        for (const auto *key : {"removeStale", "removeMissing", "removeRenamed"})
+            disable(member(cfg, section), key);
 }
 
 inline bool writeTemplate(const QString &path, const QString &source, const QByteArray &bytes, QString &error)

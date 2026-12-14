@@ -1326,7 +1326,8 @@ static void validate(json_object *config)
                 fail("silenceDeprecations должен быть массивом строк.");
         }
     }
-    const bool builtin = member(config, "javascript") || member(config, "images");
+    const bool builtin = member(config, "javascript") || member(config, "images") ||
+                         json_object_is_type(member(config, "disabledImages"), json_type_object);
     json_object *reload = member(config, "liveReload");
     json_object *routes = member(reload, "staticRoutes");
     json_object *proxyRoutes = member(reload, "proxyRoutes");
@@ -1665,7 +1666,9 @@ int main(int argc, char **argv)
     bool apply_settings = false;
     if (action == RUN_TASK) {
         struct history history = {0};
-        g_autofree char *unit = project_unit(absolute);
+        // A settings snapshot should log under the original project.
+        const char *project_path = !strcmp(task_name, "images") ? g_getenv("SWATCH_IMAGE_PROJECT") : NULL;
+        g_autofree char *unit = project_unit(project_path && *project_path ? project_path : absolute);
         history_start(&history, unit, absolute);
         result = build_tasks_run(tasks, task_name, task_log, NULL, task_cancelled);
         history_stop(&history);

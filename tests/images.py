@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as d:
     other.mkdir()
     for path in [nested, other, root / 'арт']:
         (path / 'Файл.PNG').write_bytes(fixture)
+    config.write_text(json.dumps(dict(disabledImages=dict(input='арт', output='www', watch=True),
+                                      tray=False, liveReload=False)))
+    run('--check-config')
+    run('--once')
+    run('--task', 'images', success=False)
+    assert not (root / 'www').exists()
     configure()
     run('--once')
     assert (out / 'лист.png').is_file() and (out / 'лист-thumb.png').is_file()

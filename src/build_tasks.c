@@ -416,7 +416,12 @@ locks:
     config_key = comparison_path(config_path, NULL);
     for (guint i = 0; i < tasks->entries->len; ++i) {
         struct build_task *task = g_ptr_array_index(tasks->entries, i);
-        g_autofree char *key = g_strconcat(config_key, "\n", task->name, NULL);
+        // A manual run from Settings uses a temporary configuration but shares
+        // the output directory and manifest with the active watcher.
+        g_autofree char *output = task == tasks->images
+            ? comparison_path(json_object_get_string(json_object_object_get(images, "output")), root)
+            : NULL;
+        g_autofree char *key = g_strconcat(output ? output : config_key, "\n", task->name, NULL);
         g_autofree char *hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, key, -1);
         task->lock_path = g_build_filename(g_get_user_state_dir(), "swatch", "tasks", hash, NULL);
     }

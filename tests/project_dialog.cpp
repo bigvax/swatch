@@ -52,6 +52,12 @@ int main(int argc, char **argv)
     auto flags = parseConfig(R"({"images":{"removeRenamed":true,"removeStale":true,"removeMissing":true},"tasks":{"test":{}}})");
     prepareSample(flags.get(), "test", true);
     check(member(flags.get(), "tasks") && !json_object_get_boolean(member(member(flags.get(),"images"),"removeStale")), "opt in tasks");
+    auto paused = parseConfig(R"({"disabledImages":{"input":"art","output":"img","removeStale":true}})");
+    check(makePortable(paused.get(), root, error), "export paused images");
+    prepareSample(paused.get(), "test", false);
+    auto retained = member(paused.get(), "disabledImages");
+    check(retained && !member(paused.get(), "images") && stringValue(member(retained, "input")) == "art" &&
+          !json_object_get_boolean(member(retained, "removeStale")), "copy paused without cleanup");
     SettingsDialog editor(source, "lol", data, cfg.get());
     editor.show();
     app.processEvents();
