@@ -269,6 +269,7 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
     data.builtin = field("javascript") || field("images");
+    const bool imageSettings = json_object_is_type(field("disabledImages"), json_type_object);
     auto *routes = member(field("liveReload"), "staticRoutes");
     json_object *proxyRoutes = member(field("liveReload"), "proxyRoutes");
     const bool staticSite = member(field("liveReload"), "staticRoot") ||
@@ -276,10 +277,10 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         (json_object_is_type(proxyRoutes, json_type_object) && json_object_object_length(proxyRoutes));
     auto *entries = field("targets");
     const Json empty(json_object_new_object(), json_object_put);
-    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.builtin || staticSite))
+    if (!json_object_object_get_ex(config.get(), "targets", nullptr) && (data.builtin || imageSettings || staticSite))
         entries = empty.get();
     if (!json_object_is_type(entries, json_type_object) ||
-        (!json_object_object_length(entries) && !data.builtin && !staticSite)) {
+        (!json_object_object_length(entries) && !data.builtin && !imageSettings && !staticSite)) {
         error = "Настрой сборку SCSS, JavaScript, изображения или встроенный HTTP-сервер.";
         return false;
     }
@@ -1370,7 +1371,9 @@ int main(int argc, char **argv)
     if (once && (cli.isSet(scssOnly) || !project.builtin))
         return css;
     if (once || runTask) {
-        QString logPath = statePath(key + ".log");
+        const QString original = runTask && cli.value("task") == "images"
+            ? qEnvironmentVariable("SWATCH_IMAGE_PROJECT") : QString();
+        QString logPath = statePath((original.isEmpty() ? key : projectKey(original)) + ".log");
         if (!QDir().mkpath(QFileInfo(logPath).absolutePath())) {
             out("Не удалось открыть журнал проекта.", stderr);
             return 1;

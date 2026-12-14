@@ -1234,7 +1234,7 @@ public:
         browsers->setMaximumHeight(60);
         autoBrowsers->setMaximumHeight(60);
         addJavaScript(postPage->addSection("JavaScript", 0), member(config, "javascript"));
-        addImages(page(tabs, "Изображения", "folder-open"), member(config, "images"));
+        addImages(page(tabs, "Изображения", "folder-open"), config);
         addTasks(postPage->addSection("Задачи сборки", 1), member(config, "tasks"));
 
         auto *hint = new QLabel(creating ? "После создания проект появится в списке Swatch."
@@ -1639,6 +1639,75 @@ private:
             connect(field, &QLineEdit::textChanged, this, [this] { imageRules->setRowCount(0); });
     }
 
+    void runImages()
+    {
+        if ((removeStale->isChecked() || removeRenamed->isChecked() || removeMissing->isChecked()) &&
+            QMessageBox::question(this, "Обработка изображений",
+                "Включена очистка. После успешной обработки Swatch удалит устаревшие копии "
+                "по выбранным правилам. Продолжить?", QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No) != QMessageBox::Yes)
+            return;
+
+        // Isolate the current image settings from unrelated edits and user tasks.
+        const Json current = values();
+        Json job(json_object_new_object(), json_object_put);
+        json_object_object_add(job.get(), "projectRoot", jsonString(projectDirectory().absolutePath()));
+        json_object_object_add(job.get(), "images", json_object_get(member(current.get(), "images")));
+        json_object_object_add(job.get(), "liveReload", json_object_new_boolean(false));
+        json_object_object_add(job.get(), "tray", json_object_new_boolean(false));
+        for (auto key : {"logMaxRows", "logMaxMiB", "logArchives"})
+            json_object_object_add(job.get(), key, json_object_get(member(current.get(), key)));
+        const QByteArray data(json_object_to_json_string_ext(job.get(), JSON_C_TO_STRING_PLAIN));
+        QTemporaryFile config(QDir::temp().filePath("swatch-images-XXXXXX.json"));
+        if (!config.open() || config.write(data) != data.size() || !config.flush()) {
+            showError("Не удалось подготовить настройки обработки. " + config.errorString());
+            return;
+        }
+        config.close();
+
+        // Closing the window mid-write would interrupt updates to the image cache.
+        struct RunDialog : QDialog {
+            using QDialog::QDialog;
+            bool running = true;
+            void reject() override { if (!running) QDialog::reject(); }
+        } dialog(this);
+        dialog.setWindowTitle("Обработка изображений");
+        dialog.resize(580, 260);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *status = new QLabel("Обрабатываю изображения…");
+        layout->addWidget(status);
+        auto *output = new QPlainTextEdit;
+        output->setReadOnly(true);
+        layout->addWidget(output);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+        buttons->setEnabled(false);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        QProcess process;
+        hideConsoleWindow(process);
+        auto environment = QProcessEnvironment::systemEnvironment();
+        const QFileInfo project(path);
+        environment.insert("SWATCH_IMAGE_PROJECT", project.exists() ? project.canonicalFilePath() : project.absoluteFilePath());
+        process.setProcessEnvironment(environment);
+        process.setProcessChannelMode(QProcess::MergedChannels);
+        auto finish = [&](bool ok) {
+            dialog.running = false;
+            buttons->setEnabled(true);
+            status->setText(ok ? "Обработка завершена" : "Ошибка обработки изображений");
+            output->setPlainText(QString::fromUtf8(process.readAll()).trimmed());
+            if (!ok && output->toPlainText().isEmpty()) output->setPlainText(process.errorString());
+        };
+        connect(&process, &QProcess::errorOccurred, &dialog, [&](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart) finish(false);
+        });
+        connect(&process, &QProcess::finished, &dialog, [&](int code, QProcess::ExitStatus exit) {
+            finish(exit == QProcess::NormalExit && code == 0);
+        });
+        process.start(applicationFile("swatch"), {"--task", "images", "--config", config.fileName()});
+        dialog.exec();
+    }
+
     void previewImages()
     {
         const Json current = values();
@@ -1826,11 +1895,15 @@ private:
         dialog.exec();
     }
 
-    void addImages(QFormLayout *form, json_object *options)
+    void addImages(QFormLayout *form, json_object *config)
     {
+        auto *options = member(config, "images");
+        const bool enabled = options != nullptr;
+        if (!enabled) options = member(config, "disabledImages");
         auto *head = new QHBoxLayout;
         imagesEnabled = new QCheckBox("Обрабатывать изображения");
-        imagesEnabled->setChecked(options != nullptr);
+        imagesEnabled->setChecked(enabled);
+        imagesEnabled->setToolTip("При отключении параметры сохраняются в проекте.");
         head->addWidget(imagesEnabled);
         head->addStretch();
         auto *preview = new QPushButton("Показать план…");
@@ -1838,6 +1911,13 @@ private:
         connect(imagesEnabled, &QCheckBox::toggled, preview, &QWidget::setEnabled);
         connect(preview, &QPushButton::clicked, this, &SettingsDialog::previewImages);
         head->addWidget(preview);
+        auto *run = new QPushButton("Обработать сейчас");
+        run->setAutoDefault(false);
+        run->setToolTip("Разовая обработка с текущими настройками без сохранения и перезапуска проекта");
+        run->setEnabled(imagesEnabled->isChecked());
+        connect(imagesEnabled, &QCheckBox::toggled, run, &QWidget::setEnabled);
+        connect(run, &QPushButton::clicked, this, &SettingsDialog::runImages);
+        head->addWidget(run);
         form->addRow(head);
         auto *body = new QWidget;
         auto *fields = new QFormLayout(body);
@@ -2151,7 +2231,7 @@ private:
         json_object_object_add(obj, "tray", json_object_new_boolean(tray->isChecked()));
         json_object_object_add(obj, "silenceDeprecations", jsonList(warnings));
 
-        if (imagesEnabled->isChecked()) {
+        {
             auto *images = json_object_new_object();
             json_object_object_add(images, "input", jsonString(QDir::fromNativeSeparators(imageInput->text().trimmed())));
             json_object_object_add(images, "output", jsonString(QDir::fromNativeSeparators(imageOutput->text().trimmed())));
@@ -2185,9 +2265,7 @@ private:
             json_object_object_add(images, "removeRenamed", json_object_new_boolean(removeRenamed->isChecked()));
             json_object_object_add(images, "removeMissing", json_object_new_boolean(removeMissing->isChecked()));
             json_object_object_add(images, "watch", json_object_new_boolean(imageWatch->isChecked()));
-            json_object_object_add(obj, "images", images);
-        } else {
-            json_object_object_add(obj, "images", json_object_new_boolean(false));
+            json_object_object_add(obj, imagesEnabled->isChecked() ? "images" : "disabledImages", images);
         }
         if (jsEnabled->isChecked()) {
             auto *js = json_object_new_object();
@@ -2338,17 +2416,27 @@ private:
             auto *before = member(baseline.get(), key);
             if (json_object_equal(value, before))
                 continue;
+            const bool imageSection = qstrcmp(key, "images") == 0 || qstrcmp(key, "disabledImages") == 0;
+            if (imageSection) {
+                // Move the original object so a toggle preserves even unrecognised options.
+                const char *other = imagesEnabled->isChecked() ? "disabledImages" : "images";
+                if (!before && member(config.get(), other)) {
+                    before = member(baseline.get(), other);
+                    json_object_object_add(config.get(), key, json_object_get(member(config.get(), other)));
+                }
+                json_object_object_del(config.get(), other);
+                if (json_object_equal(value, before)) continue;
+            }
             auto *previous = member(config.get(), key);
             if (qstrcmp(key, "watch") == 0 && watch->text().isEmpty() && !targets->rowCount() && (jsEnabled->isChecked() || imagesEnabled->isChecked())) {
                 json_object_object_del(config.get(), key);
                 continue;
             }
-            if ((qstrcmp(key, "images") == 0 && !imagesEnabled->isChecked()) ||
-                (qstrcmp(key, "javascript") == 0 && !jsEnabled->isChecked())) {
+            if (qstrcmp(key, "javascript") == 0 && !jsEnabled->isChecked()) {
                 json_object_object_del(config.get(), key);
                 continue;
             }
-            if ((qstrcmp(key, "images") == 0 || qstrcmp(key, "javascript") == 0 || qstrcmp(key, "liveReload") == 0 ||
+            if ((imageSection || qstrcmp(key, "javascript") == 0 || qstrcmp(key, "liveReload") == 0 ||
                  qstrcmp(key, "lightningCss") == 0 || qstrcmp(key, "autoprefixer") == 0)
                 && json_object_is_type(value, json_type_object)
                 && json_object_is_type(previous, json_type_object)) {
@@ -2356,7 +2444,7 @@ private:
                     if (!json_object_equal(setting, member(before, option)))
                         json_object_object_add(previous, option, json_object_get(setting));
                 }
-                if (qstrcmp(key, "images") == 0) {
+                if (imageSection) {
                     json_object_object_del(previous, "format");
                     if (member(previous, "thumbnails")) json_object_object_del(previous, "thumbnail");
                 }
