@@ -15,8 +15,10 @@ jobs:
           node-version: 24
       - name: Compile Windows executables and assemble portable tree
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y g++-mingw-w64-x86-64-posix zstd
+          # MinGW and zstd only need the signed Ubuntu archive.
+          sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${sources[@]}" update -qq
+          sudo apt-get "${sources[@]}" install -y g++-mingw-w64-x86-64-posix zstd
           mkdir -p dist sdk
           # Keep the tested runtime, including Node, Sass and Lightning CSS.
           curl -fsSL --retry 3 https://github.com/bigvax/swatch/releases/download/v0.3.23/swatch-0.3.23-win-x64.zip -o runtime.zip
