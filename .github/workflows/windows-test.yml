@@ -2,7 +2,7 @@ name: Swatch 0.3.29 Windows test
 on:
   workflow_dispatch:
   push:
-    branches: [release/v0.3.29]
+    branches: [release/v0.3.29, feature/live-reload-modes]
 permissions:
   contents: read
 jobs:
@@ -165,6 +165,8 @@ jobs:
             if ($svg -notmatch 'id="pin"' -or $svg -notmatch 'viewBox' -or $svg -match '<!--' -or (Test-Path "$img/MAP.avif")) { throw 'SVG optimization failed' }
             Write-Host "$dir Multiple thumbnails and SVG OK"
             Write-Host "$dir Images OK"
+            python tests/live_modes.py "$dir/runtime/swatch.exe"
+            if ($LASTEXITCODE) { throw 'Live Reload modes failed' }
             $version = & "$dir\swatch.exe" --version
             if ($version -notmatch '0\.3\.29' -or $LASTEXITCODE) { throw "Wrong version $version" }
             & "$dir\swatch.exe" --check-config -c "$root\swatch.json"

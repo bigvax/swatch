@@ -785,6 +785,28 @@ error:
     return NULL;
 }
 
+const char *live_css_mode(json_object *options, enum css_mode *mode)
+{
+    json_object *value = NULL;
+    *mode = CSS_AUTO;
+    if (!json_object_object_get_ex(options, "cssMode", &value))
+        return NULL;
+    if (json_object_is_type(value, json_type_string)) {
+        const char *text = json_object_get_string(value);
+        if (strlen(text) == (size_t)json_object_get_string_len(value)) {
+            if (!strcmp(text, "auto")) return NULL;
+            if (!strcmp(text, "styles")) { *mode = CSS_STYLES; return NULL; }
+            if (!strcmp(text, "page")) { *mode = CSS_PAGE; return NULL; }
+        }
+    }
+    return "В liveReload.cssMode укажи auto, styles или page.";
+}
+
+enum reload_kind live_css_event(enum css_mode mode, bool compiled)
+{
+    return mode == CSS_STYLES || (mode == CSS_AUTO && compiled) ? RELOAD_CSS : RELOAD_PAGE;
+}
+
 void live_notify(struct live_server *server, enum reload_kind kind)
 {
     int pending = atomic_load(&server->pending), requested = kind;

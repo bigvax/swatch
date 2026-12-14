@@ -2,7 +2,7 @@ name: Linux packages
 on:
   workflow_dispatch:
   push:
-    branches: [release/v0.3.29]
+    branches: [release/v0.3.29, feature/live-reload-modes]
 permissions:
   contents: read
 jobs:
@@ -30,6 +30,7 @@ jobs:
           make -j3
           make build/image-dialog
           python3 tests/static_site.py
+          python3 tests/live_modes.py
           bash src/package-tar.sh 0.3.29
           bash src/package-deb.sh 0.3.29-1
           dpkg-deb -x dist/*.deb /tmp/deb

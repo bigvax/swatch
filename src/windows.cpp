@@ -60,6 +60,7 @@ struct LiveSettings {
     QStringList excluded;
     bool lan = false;
     bool afterBuild = false;
+    css_mode cssMode = CSS_AUTO;
 
     bool ignores(const QString &path) const
     {
@@ -131,6 +132,10 @@ bool readLiveSettings(json_object *options, Project &project, QString &error)
         return false;
     }
     live.lan = json_object_get_boolean(lan);
+    if (const char *problem = live_css_mode(options, &live.cssMode)) {
+        error = QString::fromUtf8(problem);
+        return false;
+    }
     GHashTable *routes = nullptr;
     if (const char *problem = live_routes(options, project.directory.toUtf8().constData(), &routes)) {
         error = QString::fromUtf8(problem);
@@ -928,13 +933,24 @@ private:
     {
         if (!preview || (kind == RELOAD_PAGE && !pagePending))
             return;
+        if (kind == RELOAD_CSS) {
+            kind = live_css_event(project.live.cssMode, true);
+        } else if (!pageChanges.isEmpty()) {
+            kind = live_css_event(project.live.cssMode, false);
+            for (const auto &file : pageChanges) {
+                if (!file.endsWith(".css", Qt::CaseInsensitive)) {
+                    kind = RELOAD_PAGE;
+                    break;
+                }
+            }
+        }
         pagePending = false;
         pageTimer.stop();
         if (!pageChanges.isEmpty())
-            notify("Файлы изменились. Live Reload обновил страницу.", false);
+            notify(kind == RELOAD_CSS ? "Live Reload обновил стили." : "Live Reload обновил страницу.", false);
         logFileChanges(pageChanges, "Ok", "Live Reload");
         live_notify(preview, kind);
-        log(kind == RELOAD_CSS ? "Live Reload: обновление стилей после сборки CSS."
+        log(kind == RELOAD_CSS ? "Live Reload: обновление стилей."
                                 : "Live Reload: обновление страницы после изменения файлов.");
     }
 

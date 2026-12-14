@@ -6,6 +6,9 @@
 #include <json-c/json.h>
 
 enum reload_kind { RELOAD_NONE, RELOAD_CSS, RELOAD_PAGE };
+enum css_mode { CSS_AUTO, CSS_STYLES, CSS_PAGE };
+const char *live_css_mode(json_object *options, enum css_mode *mode);
+enum reload_kind live_css_event(enum css_mode mode, bool compiled);
 struct live_server;
 
 const char *live_routes(json_object *options, const char *base, GHashTable **routes);
