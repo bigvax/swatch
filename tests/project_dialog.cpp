@@ -1,0 +1,145 @@
+#define main settings_entry
+#include "../src/settings.cpp"
+#undef main
+#include <QTemporaryDir>
+#include <QTimer>
+
+static void check(bool ok, const char *step)
+{
+    if (!ok) qFatal("Project test: %s", step);
+}
+
+static void putFile(const QString &path, const QByteArray &data)
+{
+    QFile f(path);
+    check(f.open(QIODevice::WriteOnly) && f.write(data) == data.size(), "write fixture");
+}
+
+int main(int argc, char **argv)
+{
+    QTemporaryDir tmp;
+    check(tmp.isValid(), "temp");
+    qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication app(argc, argv);
+    app.setApplicationName("Swatch");
+    app.setQuitOnLastWindowClosed(false);
+    QTimer::singleShot(20000, [] { qFatal("Wizard timeout"); });
+    QDir root(QFileInfo(tmp.path()).canonicalFilePath());
+    for (const auto &dir : {"swatch", "lol/src", "Первый/src", "Второй/src"})
+        check(root.mkpath(dir), "folders");
+    const auto source = root.filePath("lol/swatch.json");
+    const auto output = root.filePath("lol/swatch-template.json");
+#ifdef Q_OS_WIN
+    // The real --init helper uses the Windows profile. Only use a clean CI account.
+    check(qEnvironmentVariable("GITHUB_ACTIONS") == "true", "requires disposable Windows runner");
+    QDir profile(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    const auto registry = profile.filePath("projects.json");
+    check(profile.mkpath(".") && !QFileInfo::exists(registry), "clean registry");
+#else
+    const auto registry = root.filePath("swatch/projects.json");
+#endif
+    const auto data = QByteArray(R"({"name":"lol","watch":"src","targets":{"src/site.scss":"css/site.css"},"description":"Original","liveReload":{"proxy":"http://lol","port":8088,"watch":".","extensions":[".css"],"lan":true,"cssMode":"styles"},"logMaxRows":900,"extra":123,"tasks":{"hello":{"command":["echo","ok"]}}})").replace("src/site.scss", root.filePath("lol/src/site.scss").toUtf8());
+    putFile(source, data);
+    putFile(registry, "{\"lol\":\"" + root.filePath("lol").toUtf8() + "\"}");
+    auto cfg = parseConfig(data);
+    QString error;
+    check(!writeTemplate(source, source, "bad", error), "protect project");
+    error.clear();
+    auto bad = parseConfig(R"({"targets":{"one.scss":"../outside.css"}})");
+    check(!makePortable(bad.get(), root, error), "reject outside paths");
+    error.clear();
+    auto flags = parseConfig(R"({"images":{"removeRenamed":true,"removeStale":true,"removeMissing":true},"tasks":{"test":{}}})");
+    prepareSample(flags.get(), "test", true);
+    check(member(flags.get(), "tasks") && !json_object_get_boolean(member(member(flags.get(),"images"),"removeStale")), "opt in tasks");
+    SettingsDialog editor(source, "lol", data, cfg.get());
+    editor.show();
+    app.processEvents();
+    auto *tabs = editor.findChild<QTabWidget *>();
+    check(tabs->count() == 5 && tabs->tabText(1) == "Live Reload", "tab order");
+    auto *page = tabs->widget(0);
+    QGroupBox *format = nullptr, *scss = nullptr;
+    for (auto *group : page->findChildren<QGroupBox *>()) {
+        if (group->title() == "Настройки SCSS") scss = group;
+        if (group->title() == "Формат CSS") format = group;
+    }
+    check(scss && format && scss->geometry().right() < format->geometry().left(), "two columns");
+    auto controls = format->findChildren<QComboBox *>();
+    auto sizes = format->findChildren<QSpinBox *>();
+    check(controls.size() == 2 && sizes.size() == 2, "format controls");
+    controls[1]->setCurrentIndex(controls[1]->findData("spaces"));
+    check(sizes[0]->isVisible() && !sizes[1]->isVisible(), "spaces");
+    controls[0]->setCurrentIndex(1);
+    check(!controls[1]->isEnabled() && !sizes[0]->isVisible(), "compact");
+    controls[0]->setCurrentIndex(0);
+    controls[1]->setCurrentIndex(controls[1]->findData("tabs"));
+    check(!sizes[0]->isVisible() && sizes[1]->isVisible(), "tabs");
+    sizes[1]->setValue(3);
+    format->findChild<QCheckBox *>()->setChecked(true);
+    for (auto *box : editor.findChildren<QGroupBox *>()) {
+        check(box->font().bold(), "bold section");
+        for (auto *field : box->findChildren<QLineEdit *>())
+            check(!field->font().bold(), "normal input");
+    }
+    for (auto *line : editor.findChildren<QLineEdit *>())
+        if (line->text() == "Original") line->setText("Edited");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        check(dialog, "export chooser");
+        static_cast<QDialog *>(dialog)->accept();
+    });
+    for (auto *b : editor.findChildren<QPushButton *>())
+        if (b->text() == "Экспорт настроек…") b->click();
+    editor.close();
+    auto copy = parseConfig(readSettingsFile(output, error));
+    check(error.isEmpty() && stringValue(member(copy.get(), "description")) == "Edited", "unsaved changes");
+    check(stringValue(member(copy.get(), "cssIndent")) == "tabs" &&
+          json_object_get_int(member(copy.get(), "cssIndentTabs")) == 3 &&
+          json_object_get_boolean(member(copy.get(), "sourceMap")), "CSS format export");
+    check(readSettingsFile(source, error) == data, "unchanged");
+    for (int mode : {1, 2}) {
+        const auto alias = QString(mode == 1 ? "Первый" : "Второй");
+        const auto folder = root.filePath(alias);
+        putFile(folder + "/src/site.scss", "body {color:red;}");
+        QTimer::singleShot(100, [&] {
+            auto *wizard = app.activeModalWidget();
+            check(wizard, "open wizard");
+            auto fields = wizard->findChildren<QLineEdit *>();
+            fields.at(0)->setText(alias);
+            fields.at(1)->setText(folder);
+            wizard->findChild<QComboBox *>()->setCurrentIndex(mode);
+            fields.at(2)->setText(output);
+            QTimer::singleShot(150, [&] {
+                auto *dialog = app.activeModalWidget();
+                check(dialog, "settings");
+                for (auto *b : dialog->findChildren<QPushButton *>())
+                    if (b->text() == "Создать проект") {
+                        QTimer::singleShot(250, [] {
+                            auto *info = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                            if (!info || !info->text().startsWith("Проект создан"))
+                                qFatal("Create failed: %s", info ? qPrintable(info->text()) : "no confirmation");
+                            info->accept();
+                        });
+                        b->click();
+                        return;
+                    }
+                qFatal("No create button");
+            });
+            wizard->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        newProject();
+        const auto path = folder + "/swatch.json";
+        check(QFileInfo(projectSamples().value(alias)) == QFileInfo(path), "registration");
+        auto result = parseConfig(readSettingsFile(path, error));
+        auto *obj = result.get();
+        check(stringValue(member(obj, "name")) == alias && !member(obj,"projectRoot"), "identity");
+        check(!member(obj, "tasks") && !json_object_get_boolean(member(member(obj, "liveReload"), "lan")), "defaults");
+        check(member(member(obj,"targets"),"src/site.scss") && json_object_get_int(member(obj,"extra")) == 123, "paths and unknowns");
+        check(stringValue(member(obj,"description")) == (mode == 1 ? "Original" : "Edited"), "source");
+    }
+    check(readSettingsFile(source, error) == data, "source unchanged");
+#ifdef Q_OS_WIN
+    check(QFile::remove(registry), "remove test registry");
+#endif
+    qInfo("Project wizard, import and export OK");
+}

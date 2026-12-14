@@ -1,8 +1,8 @@
-# Swatch 0.3.31
+# Swatch 0.3.32
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.31](https://github.com/bigvax/swatch/releases/tag/v0.3.31) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.32](https://github.com/bigvax/swatch/releases/tag/v0.3.32) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.31/swatch-0.3.31-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.31/swatch-0.3.31-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.32/swatch-0.3.32-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.32/swatch-0.3.32-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.31-1_amd64.deb
+sudo apt install ./swatch-site_0.3.32-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -235,7 +235,10 @@ Swatch использует StatusNotifierItem в KDE Plasma, Xfce, GNOME с
 `swatch --settings --config /путь/к/swatch.json`.
 
 Кнопка «Новый проект…» и команда `swatch --new-project` открывают мастер.
-Укажи имя и существующий каталог, затем выбери входной SCSS и выходной CSS.
+Укажи имя и существующий каталог. Можно начать со стандартных настроек,
+выбрать проект из списка или импортировать JSON. На вкладке «Основные»
+кнопка «Экспорт настроек…» сохраняет текущие параметры в отдельный файл.
+Подробнее см. [перенос настроек](help.md#новый-проект-и-перенос-настроек).
 Мастер создаёт `swatch.json` и добавляет проект в список. Существующий
 конфиг защищён от перезаписи.
 
@@ -522,7 +525,7 @@ Autoprefixer применяет Browserslist, настройки Flexbox и Grid
 `make autoprefixer-runtime` с доступным npm. Для упаковки собственного
 релиза запусти `make deb tarball LINUX_NODE=/путь/к/распакованному/node-linux-x64`.
 
-Во вкладке «Формат CSS» настраиваются читаемый или компактный вывод,
+На вкладке «Основные» в блоке «Формат CSS» настраиваются читаемый или компактный вывод,
 карта исходников, табы или пробелы. Для читаемого вывода `cssIndent`
 принимает `native` (отступы компилятора), `tabs` или `spaces`.
 `cssIndentWidth` задаёт от 1 до 8 пробелов на уровень, а `cssIndentTabs` —

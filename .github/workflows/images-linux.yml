@@ -2,7 +2,7 @@ name: Linux packages
 on:
   workflow_dispatch:
   push:
-    branches: [release/v0.3.31, feature/log-rotation]
+    branches: [release/v0.3.32, feature/project-templates]
 permissions:
   contents: read
 jobs:
@@ -28,20 +28,21 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 file ca-certificates xz-utils build-essential pkg-config libjson-c-dev libevent-dev libcurl4-openssl-dev libglib2.0-dev qt6-base-dev qt6-svg-dev
           make -j3
-          make build/image-dialog build/log-rotation
+          make build/image-dialog build/log-rotation build/project-dialog
+          QT_QPA_PLATFORM=offscreen timeout 30 build/project-dialog
           QT_QPA_PLATFORM=offscreen timeout 30 build/log-rotation
           python3 tests/log_mirror.py
           python3 tests/static_site.py
           python3 tests/live_modes.py
-          bash src/package-tar.sh 0.3.31
-          bash src/package-deb.sh 0.3.31-1
+          bash src/package-tar.sh 0.3.32
+          bash src/package-deb.sh 0.3.32-1
           dpkg-deb -x dist/*.deb /tmp/deb
           tar xzf dist/*.tar.gz -C /tmp
           for docs in /tmp/swatch/doc /tmp/deb/usr/share/doc/swatch-site; do
             for file in doc/help-*.png doc/help.md; do cmp "$file" "$docs/${file##*/}"; done
           done
           for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
-            "$dir/swatch" --version | grep -F 0.3.31
+            "$dir/swatch" --version | grep -F 0.3.32
             cp build/image-dialog "$dir/"
             QT_QPA_PLATFORM=offscreen timeout 60 "$dir/image-dialog"
             SWATCH_BINARY="$dir/swatch" python3 tests/images.py
