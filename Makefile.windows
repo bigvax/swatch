@@ -67,3 +67,7 @@ $(WIN_BUILD)/launcher/swatch.exe: src/windows_launcher.c | $(WIN_BUILD)
 $(WIN_BUILD)/launcher/Swatch-Tray.exe: src/windows_launcher.c | $(WIN_BUILD)
 	mkdir -p $(@D)
 	$(WIN_CC) -O2 -Wall -Wextra -s -mwindows -DSWATCH_TRAY=1 -o $@ $< -luser32
+
+$(WIN_BUILD)/tests/image-dialog.exe: tests/image_dialog.cpp $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/settings.cpp | $(WIN_BUILD)
+	mkdir -p $(@D)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(filter %.o,$^) $(QT_LIBS) $(JSON_LIB) $(LAN_LIBS)

@@ -11,12 +11,15 @@ async function stat(file) {
     catch (e) { if (e.code !== 'ENOENT') throw e; }
 }
 
-async function directory(dir, relative, create) {
+async function directory(dir, relative, create, optional = false) {
     for (const name of relative.split('/')) {
         if (!name || name === '.' || name === '..' || /[:\\]/.test(name))
             throw Error('Недопустимый путь: ' + relative);
         dir = path.join(dir, name);
-        if (create && !await stat(dir)) await fs.mkdir(dir);
+        if (!await stat(dir)) {
+            if (create) await fs.mkdir(dir);
+            else if (optional) continue;
+        }
         if (!(await stat(dir))?.isDirectory()) throw Error('Недоступная папка или ссылка: ' + dir);
     }
     return dir;
@@ -52,45 +55,95 @@ function resultName(rel, suffix, small, rule) {
         changeCase(suffix.slice(1), rule.extension, rule);
 }
 
-// Derive candidates from current sources, never use a cached filename as a path.
-async function pruneCopies(dest, input, plans, state) {
+// Only accept names obtainable from this source, in the same directory.
+// Never pass a manifest key to unlink. Match an actual directory entry instead.
+function candidate(rel, name) {
+    if (path.posix.dirname(rel) !== path.posix.dirname(name)) return;
+    const src = path.posix.parse(rel), dst = path.posix.parse(name);
+    const ext = src.ext.toLowerCase(), suffix = dst.ext.toLowerCase();
+    if (suffix !== ext && !['.webp', '.avif'].includes(suffix)) return;
+    const fold = value => value.toUpperCase().toLowerCase();
+    if (fold(src.name) === fold(dst.name)) return {small: false, suffix: suffix === ext ? src.ext : suffix};
+    if (fold(src.name + '-thumb') === fold(dst.name))
+        return {small: true, suffix: suffix === ext ? src.ext : suffix};
+}
+
+async function pruneCopies({src, dest, options, plans, state, ignored, sources, preview, report}) {
+    const {input} = options;
+    const removeStale = options.removeStale === true;
+    const removeRenamed = options.removeRenamed === true;
+    const removeMissing = options.removeMissing === true;
     let removed = 0;
-    for (const {rel, small, format, rule} of plans.values()) {
-        if (small || format !== 'original') continue;
-        const ext = path.extname(rel);
-        const candidates = [resultName(rel, ext, true, rule)];
-        for (const suffix of ['.webp', '.avif']) {
-            if (ext.toLowerCase() === suffix) continue;
-            candidates.push(resultName(rel, suffix, false, rule), resultName(rel, suffix, true, rule));
-        }
-        for (const name of candidates) {
-            const id = key(name);
-            const prev = state.get(id);
-            if (plans.has(id) || prev?.rel !== rel || prev.input !== input) continue;
-            const folder = path.posix.dirname(name);
-            if (folder !== '.') await directory(dest, folder, false);
-            const file = path.join(dest, name);
-            const info = await stat(file);
-            if (!info) { state.delete(id); continue; }
-            if (!info.isFile() || hash(await fs.readFile(file)) !== prev.digest) {
-                console.log('Оставлен изменённый файл: ' + name);
-                continue;
+    const folders = new Map();
+    for (const [id, prev] of state) {
+        if (plans.has(id) || prev?.input !== input || typeof prev.rel !== 'string') continue;
+        const {rel} = prev;
+        if (!/\.(jpe?g|png|gif|webp|avif)$/i.test(rel) || ignored(rel) ||
+            rel.split('/').some(part => !part || part.startsWith('.') || part === 'node_modules' || /[:\\]/.test(part))) continue;
+        const source = sources.get(rel);
+        if (!source && !removeMissing) continue;
+        const dir = path.posix.dirname(rel);
+        if (!source) {
+            // Missing folder or symlink can indicate a disconnected drive. Keep its outputs.
+            if (dir !== '.') {
+                try { await directory(src, dir, false); } catch { continue; }
             }
+            if (await stat(path.join(src, rel))) continue;
+        }
+        if (!folders.has(dir)) {
+            const folder = dir === '.' ? dest : await directory(dest, dir, false, true);
+            const entries = new Map();
+            if (await stat(folder)) {
+                for (const entry of await fs.readdir(folder, {withFileTypes: true})) {
+                    if (!entry.isFile()) continue;
+                    const name = path.posix.join(dir, entry.name);
+                    entries.set(key(name), name);
+                }
+            }
+            folders.set(dir, entries);
+        }
+        const name = folders.get(dir).get(id);
+        if (!name || (prev.name && prev.name !== name)) continue;
+        const match = candidate(rel, name);
+        if (!match) continue;
+        const primary = !match.small && match.suffix === path.extname(rel);
+        let reason;
+        if (!source) {
+            if (primary) continue;
+            reason = 'Исходник удалён';
+        } else if (key(resultName(rel, match.suffix, match.small, source.rule)) !== id) {
+            if (!removeRenamed) continue;
+            reason = 'Смена регистра';
+        } else {
+            if (!removeStale || primary) continue;
+            reason = 'Копия устарела';
+        }
+        const file = path.join(dest, name);
+        if (!(await stat(file))?.isFile() || hash(await fs.readFile(file)) !== prev.digest) {
+            report('Сохранить', name, 'Изменён вручную');
+            if (!preview) console.log('Оставлен изменённый файл: ' + name);
+            continue;
+        }
+        report('Удалить', name, reason);
+        if (!preview) {
             await fs.unlink(file);
             state.delete(id);
             console.log('Удалена устаревшая копия: ' + name);
-            removed++;
         }
+        removed++;
     }
     return removed;
 }
 
-async function main(options) {
+async function main(options, preview) {
+    const report = (action, name, reason) => {
+        if (preview) console.log(JSON.stringify([action, name, reason]));
+    };
     const {input, output, convertFolders = {}, caseFolders = {}, quality = 82, width = 0, height = 0,
            thumbnail = 0, exclude = []} = options;
     const root = await fs.realpath('.');
     const src = await directory(root, input, false);
-    const dest = await directory(root, output, true);
+    const dest = await directory(root, output, false, true);
     if (key(src) === key(dest) || key(src).startsWith(key(dest) + path.sep) ||
         key(dest).startsWith(key(src) + path.sep)) throw Error('Папки изображений пересекаются.');
     const manifest = path.join(root, '.swatch-images-' + hash(key(output)).slice(0,16) + '.json');
@@ -98,17 +151,20 @@ async function main(options) {
     if (old && !old.isFile()) throw Error('Ожидался файл кэша: ' + manifest);
     const state = new Map(old ? Object.entries(JSON.parse(await fs.readFile(manifest, 'utf8'))) : []);
     const plans = new Map();
-    const ignored = exclude.map(s => key(s.replace(/\/+$/, '')));
+    const sources = new Map();
+    const excluded = exclude.map(s => key(s.replace(/\/+$/, '')));
+    const ignored = rel => excluded.some(p => key(rel) === p || key(rel).startsWith(p + '/'));
     async function scan(dir, prefix) {
         for (const entry of await fs.readdir(dir, {withFileTypes: true})) {
             const rel = prefix + entry.name;
             if (entry.name.startsWith('.') || entry.name === 'node_modules' ||
-                ignored.some(p => key(rel) === p || key(rel).startsWith(p + '/'))) continue;
+                ignored(rel)) continue;
             if (entry.isDirectory()) { await scan(path.join(dir, entry.name), rel + '/'); continue; }
             if (!entry.isFile() || !/\.(jpe?g|png|gif|webp|avif)$/i.test(rel)) continue;
             const ext = path.extname(rel);
             const folder = prefix ? input + '/' + prefix.slice(0, -1) : input;
             const rule = Object.hasOwn(caseFolders, folder) ? caseFolders[folder] : {};
+            sources.set(rel, {rule});
             const extra = Object.hasOwn(convertFolders, folder) ? convertFolders[folder] : null;
             const formats = new Map([[ext, 'original']]);
             if (['webp', 'webp-lossless', 'avif'].includes(extra)) {
@@ -126,15 +182,16 @@ async function main(options) {
         }
     }
     await scan(src, '');
+    if (!preview) await directory(root, output, true);
     let done = 0, skipped = 0, failed = 0;
     for (const [id, {rel, name, small, format, rule}] of plans) {
         try {
             const folder = path.posix.dirname(name);
-            if (folder !== '.') await directory(dest, folder, true);
+            if (folder !== '.') await directory(dest, folder, !preview, preview);
             const target = path.join(dest, name);
             const info = await stat(target);
             const prev = state.get(id);
-            if (info && (!info.isFile() || prev?.rel !== rel || prev.digest !== hash(await fs.readFile(target))))
+            if (info && (!info.isFile() || prev?.input !== input || prev.rel !== rel || prev.digest !== hash(await fs.readFile(target))))
                 throw Error('Файл уже существует или изменён вручную: ' + name);
             const data = await fs.readFile(path.join(src, rel));
             const w = small ? thumbnail : width, h = small ? thumbnail : height;
@@ -147,6 +204,10 @@ async function main(options) {
             if (original === 'avif' ? meta.format !== 'heif' || meta.compression !== 'av1' : meta.format !== original)
                 throw Error('Содержимое файла не соответствует расширению');
             if (meta.pages > 1 && !['webp','gif'].includes(type)) throw Error('Для анимации выбери WebP или GIF');
+            if (preview) {
+                report(info ? 'Обновить' : 'Создать', name, rel);
+                continue;
+            }
             if (!(meta.pages > 1)) image.rotate();
             if (w || h) image.resize(w || null, h || null, {fit: 'inside', withoutEnlargement: true});
             if (type === 'png') image.png({compressionLevel: 9});
@@ -161,17 +222,24 @@ async function main(options) {
             done++;
         } catch (e) {
             failed++;
-            console.error(rel + ': ' + e.message);
+            if (preview) report('Ошибка', name, e.message);
+            else console.error(rel + ': ' + e.message);
         }
     }
     if (done) await write(manifest, JSON.stringify(Object.fromEntries(state)), !!old);
-    if (!failed && options.removeStale === true) {
+    if (!failed && (options.removeStale === true || options.removeRenamed === true || options.removeMissing === true)) {
         const count = state.size;
-        const removed = await pruneCopies(dest, input, plans, state);
+        const removed = await pruneCopies({src, dest, options, plans, state, ignored, sources, preview, report});
         if (state.size !== count) await write(manifest, JSON.stringify(Object.fromEntries(state)), true);
-        console.log('Удалено устаревших копий: ' + removed);
+        if (!preview) console.log('Удалено устаревших копий: ' + removed);
     }
+    if (preview) return;
     console.log('Изображения. Обработано: ' + done + ', без изменений: ' + skipped + ', ошибок: ' + failed);
     if (failed) process.exitCode = 1;
 }
-main(JSON.parse(process.argv[2])).catch(e => { console.error(e.message); process.exitCode = 1; });
+async function run() {
+    const preview = process.argv[2] === '--preview';
+    const data = preview ? require('node:fs').readFileSync(0, 'utf8') : process.argv[2];
+    await main(JSON.parse(data), preview);
+}
+run().catch(e => { console.error(e.message); process.exitCode = 1; });

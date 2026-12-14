@@ -123,3 +123,6 @@ $(ASSETS) build/autoprefixer/package.json build/autoprefixer/package-lock.json: 
 
 clean:
 	$(RM) -r build
+
+build/image-dialog: tests/image_dialog.cpp src/settings.cpp build/lan.o build/qrcodegen.o build/breeze_desktop.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) $(LDLIBS)

@@ -259,9 +259,12 @@ static gboolean read_images(struct build_tasks *tasks, json_object *options,
         *error = g_strdup("В images.watch укажи true или false.");
         return FALSE;
     }
-    if (json_object_object_get_ex(options, "removeStale", &item) && !json_object_is_type(item, json_type_boolean)) {
-        *error = g_strdup("В images.removeStale укажи true или false.");
-        return FALSE;
+    const char *cleanup[] = {"removeStale", "removeRenamed", "removeMissing"};
+    for (size_t i = 0; i < G_N_ELEMENTS(cleanup); i++) {
+        if (json_object_object_get_ex(options, cleanup[i], &item) && !json_object_is_type(item, json_type_boolean)) {
+            *error = g_strdup_printf("В images.%s укажи true или false.", cleanup[i]);
+            return FALSE;
+        }
     }
     struct build_task *task = tasks->images = new_task(tasks, "images");
     if (!json_object_object_get_ex(options, "watch", &item) || json_object_get_boolean(item)) {

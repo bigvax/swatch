@@ -49,6 +49,11 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QGridLayout>
+#include <QStandardPaths>
+#include <QMap>
 #include <QTemporaryFile>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -1385,53 +1390,164 @@ private:
             connect(field, &QLineEdit::textChanged, this, [this] { imageRules->setRowCount(0); });
     }
 
+    void previewImages()
+    {
+        const Json current = values();
+        const QByteArray data(json_object_to_json_string_ext(member(current.get(), "images"), JSON_C_TO_STRING_PLAIN));
+        QDialog dialog(this);
+        dialog.setWindowTitle("План обработки изображений");
+        dialog.resize(790, 530);
+        auto *layout = new QVBoxLayout(&dialog);
+        auto *status = new QLabel("Проверяю файлы…");
+        status->setTextFormat(Qt::PlainText);
+        status->setWordWrap(true);
+        layout->addWidget(status);
+        auto *search = new QLineEdit;
+        search->setPlaceholderText("Поиск по действию, имени или причине");
+        search->setClearButtonEnabled(true);
+        layout->addWidget(search);
+        auto *table = new QTableWidget(0, 3);
+        table->setHorizontalHeaderLabels({"Действие", "Файл в папке результата", "Исходник или причина"});
+        table->verticalHeader()->hide();
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setAlternatingRowColors(true);
+        table->setColumnWidth(0, 110);
+        table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+        layout->addWidget(table);
+        auto *hint = new QLabel("Проверка не записывает файлы. При обработке Swatch заново проверит изменения.");
+        hint->setWordWrap(true);
+        layout->addWidget(hint);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        search->setEnabled(false);
+        connect(search, &QLineEdit::textChanged, &dialog, [table](const QString &query) {
+            for (int row = 0; row < table->rowCount(); ++row) {
+                bool match = false;
+                for (int col = 0; col < 3; ++col)
+                    match |= table->item(row, col)->text().contains(query, Qt::CaseInsensitive);
+                table->setRowHidden(row, !match);
+            }
+        });
+        QProcess process;
+        process.setWorkingDirectory(projectDirectory().absolutePath());
+        connect(&process, &QProcess::errorOccurred, &dialog, [&](QProcess::ProcessError) {
+            status->setText("Не удалось проверить файлы. " + process.errorString());
+        });
+        connect(&process, &QProcess::finished, &dialog, [&](int code, QProcess::ExitStatus exit) {
+            if (code || exit != QProcess::NormalExit) {
+                status->setText("Проверка не завершена. " + QString::fromUtf8(process.readAllStandardError()).trimmed());
+                return;
+            }
+            QMap<QString, int> counts;
+            for (const auto &line : process.readAllStandardOutput().split('\n')) {
+                if (line.trimmed().isEmpty()) continue;
+                const auto values = QJsonDocument::fromJson(line).array();
+                if (values.size() != 3) {
+                    status->setText("Не удалось прочитать план обработки.");
+                    return;
+                }
+                const int row = table->rowCount();
+                table->insertRow(row);
+                ++counts[values.at(0).toString()];
+                for (int col = 0; col < 3; ++col) {
+                    auto *item = new QTableWidgetItem(values.at(col).toString());
+                    item->setToolTip(item->text().toHtmlEscaped());
+                    table->setItem(row, col, item);
+                }
+            }
+            QStringList summary;
+            for (const auto &action : {"Создать", "Обновить", "Удалить", "Сохранить", "Ошибка"})
+                if (counts.value(action)) summary << QString("%1 — %2").arg(action).arg(counts.value(action));
+            status->setText(summary.isEmpty() ? "Изменений нет" : summary.join("     "));
+            if (counts.value("Ошибка")) hint->setText("Проверка не записывает файлы. При ошибках очистка не выполняется.");
+            table->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
+            table->setSortingEnabled(true);
+            search->setEnabled(table->rowCount() > 0);
+        });
+        auto node = applicationFile("autoprefixer/node");
+#ifndef Q_OS_WIN
+        if (!QFileInfo(node).isExecutable()) node = QStandardPaths::findExecutable("node");
+#endif
+        process.start(node, {QCoreApplication::applicationDirPath() + "/autoprefixer/images.cjs", "--preview"});
+        process.write(data);
+        process.closeWriteChannel();
+        dialog.exec();
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished();
+        }
+    }
+
     void addImages(QFormLayout *form, json_object *options)
     {
-        imagesEnabled = checkbox(form, "Обрабатывать изображения", options != nullptr);
+        auto *head = new QHBoxLayout;
+        imagesEnabled = new QCheckBox("Обрабатывать изображения");
+        imagesEnabled->setChecked(options != nullptr);
+        head->addWidget(imagesEnabled);
+        head->addStretch();
+        auto *preview = new QPushButton("Показать план…");
+        preview->setEnabled(imagesEnabled->isChecked());
+        connect(imagesEnabled, &QCheckBox::toggled, preview, &QWidget::setEnabled);
+        connect(preview, &QPushButton::clicked, this, &SettingsDialog::previewImages);
+        head->addWidget(preview);
+        form->addRow(head);
         auto *body = new QWidget;
         auto *fields = new QFormLayout(body);
         fields->setContentsMargins(0, 0, 0, 0);
-        fields->setVerticalSpacing(7);
+        fields->setVerticalSpacing(6);
         form->addRow(body);
         connect(imagesEnabled, &QCheckBox::toggled, body, &QWidget::setEnabled);
         body->setEnabled(imagesEnabled->isChecked());
-        auto note = [fields](const QString &text) {
-            auto *label = new QLabel(text);
-            label->setWordWrap(true);
-            fields->addRow(label);
-        };
-        note("По умолчанию имена и расширения сохраняются. Оригиналы остаются в исходной папке.");
         imageInput = directoryField(fields, "Исходная папка", stringValue(member(options, "input"), "images"));
         imageOutput = directoryField(fields, "Папка результата", stringValue(member(options, "output"), "www/img"));
-        auto spin = [options, fields](QString label, const char *key, int fallback, QString zero) {
+        auto *sizes = new QGridLayout;
+        sizes->setHorizontalSpacing(10);
+        auto spin = [options, sizes](int col, QString label, const char *key, int fallback, QString zero) {
             auto *field = new QSpinBox;
             field->setRange(zero.isEmpty() ? 1 : 0, zero.isEmpty() ? 100 : 16384);
             field->setSuffix(zero.isEmpty() ? " %" : " пикс.");
             field->setSpecialValueText(zero);
             field->setValue(member(options, key) ? json_object_get_int(member(options, key)) : fallback);
-            field->setMinimumWidth(160);
-            fields->addRow(label, field);
+            field->setAccessibleName(label);
+            sizes->addWidget(new QLabel(label), 0, col);
+            sizes->addWidget(field, 1, col);
+            sizes->setColumnStretch(col, 1);
             return field;
         };
-        imageQuality = spin("Качество", "quality", 82, {});
-        imageWidth = spin("Максимальная ширина", "width", 0, "Без ограничения");
-        imageHeight = spin("Максимальная высота", "height", 0, "Без ограничения");
-        note("Пропорции сохраняются. Маленькие изображения не увеличиваются.");
-        imageThumb = spin("Миниатюра", "thumbnail", 0, "Не создавать");
-        note("Размер миниатюры задаётся по длинной стороне. К имени файла добавляется суффикс «-thumb».");
+        imageQuality = spin(0, "Качество", "quality", 82, {});
+        imageWidth = spin(1, "Макс. ширина", "width", 0, "Без ограничения");
+        imageHeight = spin(2, "Макс. высота", "height", 0, "Без ограничения");
+        imageThumb = spin(3, "Миниатюра", "thumbnail", 0, "Не создавать");
+        imageThumb->setToolTip("Размер по длинной стороне. К имени добавляется суффикс «-thumb».");
+        fields->addRow(sizes);
         imageExclude = listField(fields, "Исключённые пути", listText(member(options, "exclude")));
-        imageExclude->setMaximumHeight(55);
+        imageExclude->setMaximumHeight(50);
         imageExclude->setPlaceholderText("Относительно исходной папки, по одному пути на строку");
         addImagePermissions(fields, options);
-        auto *cleanup = member(options, "removeStale");
-        removeStale = checkbox(fields, "Удалять устаревшие копии и миниатюры после успешной обработки",
-                               json_object_is_type(cleanup, json_type_boolean) && json_object_get_boolean(cleanup));
-        note("Только файлы Swatch без ручных правок. Ссылки в БД, PHP, Smarty и JavaScript не проверяются.");
+        fields->addRow(new QLabel("<b>Очистка после успешной обработки</b>"));
+        auto cleanup = [fields, options](const char *key, const QString &label) {
+            auto *field = new QCheckBox(label);
+            auto *value = member(options, key);
+            field->setChecked(json_object_is_type(value, json_type_boolean) && json_object_get_boolean(value));
+            fields->addRow(field);
+            return field;
+        };
+        removeStale = cleanup("removeStale", "Удалять копии отключённых форматов и ненужные миниатюры");
+        removeRenamed = cleanup("removeRenamed", "Удалять прежние результаты после смены регистра");
+        removeMissing = cleanup("removeMissing", "Удалять дополнительные копии и миниатюры исчезнувших исходников");
+        auto *note = new QLabel("Исходники и ручные правки сохраняются. Ссылки в БД и коде сайта не проверяются.");
+        note->setWordWrap(true);
+        fields->addRow(note);
         for (auto *field : {projectRoot, imageInput, imageOutput})
-            connect(field, &QLineEdit::textChanged, this, [this] { removeStale->setChecked(false); });
+            connect(field, &QLineEdit::textChanged, this, [this] {
+                for (auto *flag : {removeStale, removeRenamed, removeMissing}) flag->setChecked(false);
+            });
         imageWatch = checkbox(fields, "Обрабатывать при запуске и изменении файлов",
                               !member(options, "watch") || json_object_get_boolean(member(options, "watch")));
-        note("Для разовой обработки выполни <code>swatch --task images</code> в папке проекта.");
     }
 
     void addJavaScript(QFormLayout *form, json_object *js)
@@ -1695,6 +1811,8 @@ private:
             json_object_object_add(images, "thumbnail", json_object_new_int(imageThumb->value()));
             json_object_object_add(images, "exclude", jsonList(imageExclude));
             json_object_object_add(images, "removeStale", json_object_new_boolean(removeStale->isChecked()));
+            json_object_object_add(images, "removeRenamed", json_object_new_boolean(removeRenamed->isChecked()));
+            json_object_object_add(images, "removeMissing", json_object_new_boolean(removeMissing->isChecked()));
             json_object_object_add(images, "watch", json_object_new_boolean(imageWatch->isChecked()));
             json_object_object_add(obj, "images", images);
         } else {
@@ -1943,7 +2061,7 @@ private:
     QLineEdit *siteRoot;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QLineEdit *jsEntry, *jsOutput;
-    QCheckBox *imagesEnabled, *imageWatch, *removeStale;
+    QCheckBox *imagesEnabled, *imageWatch, *removeStale, *removeRenamed, *removeMissing;
     QLineEdit *imageInput, *imageOutput;
     QTableWidget *imageRules;
     QSpinBox *imageQuality, *imageWidth, *imageHeight, *imageThumb;

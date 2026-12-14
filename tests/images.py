@@ -165,3 +165,85 @@ with tempfile.TemporaryDirectory() as d:
         run("--once", success=False)
         assert not (out / "photo.png").exists()
 print("Image case OK")
+
+# Preview uses the unsaved settings and must not create the destination or cache.
+with tempfile.TemporaryDirectory() as d:
+    import shutil
+    root = Path(d)
+    config = root / 'swatch.json'
+    binary = Path(os.environ.get('SWATCH_BINARY', repo / 'build/swatch')).resolve()
+    command = [binary, '-c', config]
+    runtime = binary.parent / 'autoprefixer'
+    node = runtime / 'node'
+    source = root / 'арт/gallery/Photo.PNG'
+    source.parent.mkdir(parents=True)
+    source.write_bytes(fixture)
+    out = root / 'www/gallery'
+    rules = {'арт/gallery': 'webp'}
+
+    def snapshot():
+        return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                for p in root.rglob('*')}
+
+    def preview():
+        before = snapshot()
+        result = subprocess.run([node if node.exists() else shutil.which('node'), runtime / 'images.cjs', '--preview'],
+                                input=json.dumps(json.loads(config.read_text())['images']), cwd=root,
+                                text=True, capture_output=True, check=True, timeout=20)
+        assert snapshot() == before
+        return {(action, name) for action, name, reason in map(json.loads, result.stdout.splitlines())}
+
+    configure(convertFolders=rules)
+    assert len(preview()) == 4 and not out.exists()
+    run('--once')
+    assert not preview()
+    initial = set(out.iterdir())
+    lower = {'арт/gallery': {'name': 'lower', 'extension': 'lower'}}
+    configure(convertFolders=rules, caseFolders=lower, removeStale=True)
+    assert all(action == 'Создать' for action, name in preview())
+    run('--once')
+    assert initial <= set(out.iterdir())
+    edited = out / 'Photo-thumb.webp'
+    edited.write_bytes(b'manual')
+    configure(convertFolders=rules, caseFolders=lower, removeRenamed=True)
+    plan = preview()
+    assert ('Сохранить', 'gallery/Photo-thumb.webp') in plan
+    assert {name for action, name in plan if action == 'Удалить'} == {
+        'gallery/Photo.PNG', 'gallery/Photo.webp', 'gallery/Photo-thumb.PNG'}
+    run('--once')
+    assert set(out.iterdir()) & initial == {edited}
+    assert edited.read_bytes() == b'manual'
+    assert source.read_bytes() == fixture
+    source.unlink()
+    assert not preview()
+    configure(removeMissing=True, exclude=['gallery'])
+    assert not preview()
+    configure(removeMissing=True)
+    source.parent.rename(root / 'offline')
+    assert not preview()
+    (root / 'offline').rename(source.parent)
+    assert len([a for a, _ in preview() if a == 'Удалить']) == 3
+    run('--once')
+    assert set(out.iterdir()) == {edited, out / 'photo.png'}
+    for option in ['removeRenamed', 'removeMissing']:
+        configure(**{option: 'true'})
+        run('--check-config', success=False)
+    print('Image preview and cleanup OK')
+
+    # A symlink replacing a missing source must never be treated as a deletion.
+    edited = edited.rename(out / "manual.webp")
+    source.write_bytes(fixture)
+    configure(convertFolders=rules, removeMissing=True)
+    run('--once')
+    source.unlink()
+    source.symlink_to(repo / 'doc/help-2.png')
+    assert not preview()
+    run('--once')
+    assert (out / 'Photo.webp').exists()
+    source.unlink()
+    # A manual replacement or a link in the output must not be unlinked.
+    (out / 'Photo.webp').unlink()
+    (out / 'Photo.webp').symlink_to(edited)
+    run('--once')
+    assert (out / 'Photo.webp').is_symlink() and edited.read_bytes() == b'manual'
+print('Image symlinks OK')
