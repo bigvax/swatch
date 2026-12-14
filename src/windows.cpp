@@ -2,6 +2,7 @@
 #include "breeze_icons.h"
 #include "settings_json.h"
 #include "project_log.h"
+#include "update_schedule.h"
 #include "settings_protocol.h"
 #include "php_log_watch.h"
 
@@ -837,6 +838,8 @@ public:
             return false;
         php_log_watch_start(&phpWatch, project.phpLog.constData());
         diagnosticsTimer.start();
+        if (project.tray && QFileInfo(updatePreference()).isFile())
+            QProcess::startDetached(applicationFile("swatch-settings"), {"--auto-update-check"});
         resume();
         return true;
     }
