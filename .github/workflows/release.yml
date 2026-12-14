@@ -1,0 +1,102 @@
+name: Swatch release
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/**', 'release/**']
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency: release-${{ github.ref }}
+jobs:
+  metadata:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        shell: bash
+        run: |
+          version=$(head -n1 doc/README.md | cut -d' ' -f3)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          test "$(awk '/^## /{print $2;exit}' doc/CHANGELOG.md)" = "$version"
+          grep -Fq "#define AppVersion \"$version\"" src/Swatch.iss
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+  linux:
+    needs: metadata
+    uses: ./.github/workflows/images-linux.yml
+  windows:
+    needs: metadata
+    uses: ./.github/workflows/windows-test.yml
+  verify:
+    needs: [metadata, linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Verify package set and prepare release notes
+        env:
+          V: ${{ needs.metadata.outputs.version }}
+        shell: bash
+        run: |
+          mkdir -p verified/dist
+          cp artifacts/{Linux,Swatch-portable,Swatch-install}/* verified/dist/
+          awk '/^## /{if (++n == 2) exit; next} n==1 && NF{print}' doc/CHANGELOG.md > verified/notes.md
+          test -s verified/notes.md
+          cd verified/dist
+          files=("swatch-$V-linux-x86_64.tar.gz" "swatch-site_$V-1_amd64.deb"
+                 "swatch-$V-win-x64.zip" "swatch-$V-win-x64-setup.exe")
+          diff <(printf '%s\n' "${files[@]}" | sort) <(ls -1A | sort)
+          for file in "${files[@]}"; do test -s "$file"; done
+          test "$(dpkg-deb -f *.deb Version)" = "$V-1"
+          sha256sum "${files[@]}" | tee ../SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified
+          path: verified/
+          compression-level: 0
+          retention-days: 3
+  publish:
+    needs: verify
+    if: github.ref_type == 'tag' && github.repository == 'bigvax/swatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified
+          path: bundle
+      - name: Verify tag, upload draft, check downloads and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: bundle
+        shell: bash
+        run: |
+          tag=$GITHUB_REF_NAME
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          check_tag() {
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          }
+          check_tag
+          (cd dist && sha256sum -c ../SHA256SUMS)
+          gh release create "$tag" dist/* --verify-tag --draft --title "Swatch ${tag#v}" --notes-file notes.md
+          mkdir downloads
+          gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name==\"$tag\") | .assets[] | [.url,.name] | @tsv" | while read -r url name; do
+            test -f "dist/$name"
+            gh api "$url" -H 'Accept: application/octet-stream' > "downloads/$name"
+          done
+          (cd downloads && sha256sum -c ../SHA256SUMS)
+          check_tag
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url,isDraft,assets --jq '{url,isDraft,files:[.assets[].name]}'

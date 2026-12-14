@@ -1,8 +1,7 @@
-name: Swatch 0.3.33 Windows test
+name: Swatch Windows test
 on:
   workflow_dispatch:
-  push:
-    branches: [release/v0.3.33, feature/check-updates]
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -46,8 +45,9 @@ jobs:
           cp src/icons/about.svg dist/Swatch/runtime/icons/
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
+          version=$(head -n1 doc/README.md | cut -d" " -f3)
           cd dist
-          zip -qr swatch-0.3.33-win-x64.zip Swatch
+          zip -qr "swatch-$version-win-x64.zip" Swatch
       - uses: actions/upload-artifact@v4
         with:
           name: Swatch-portable
@@ -74,14 +74,16 @@ jobs:
       - name: Compile Inno Setup 7 and install
         shell: pwsh
         run: |
-          Expand-Archive dist/swatch-0.3.33-win-x64.zip dist
+          $releaseVersion = (Get-Content doc/README.md -TotalCount 1).Split(' ')[2]
+          "SWATCH_VERSION=$releaseVersion" >> $env:GITHUB_ENV
+          Expand-Archive "dist/swatch-$releaseVersion-win-x64.zip" dist
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile inno.exe
           if ((Get-FileHash inno.exe).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum' }
           $p = Start-Process .\inno.exe -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\InnoBuild'
           if ($p.ExitCode) { throw "Inno Setup $($p.ExitCode)" }
-          & C:\InnoBuild\ISCC.exe src\Swatch.iss
+          & C:\InnoBuild\ISCC.exe "/DAppVersion=$releaseVersion" src\Swatch.iss
           if ($LASTEXITCODE) { throw 'ISCC failed' }
-          $p = Start-Process .\dist\swatch-0.3.33-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
+          $p = Start-Process ".\dist\swatch-$releaseVersion-win-x64-setup.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
           if ($p.ExitCode) { throw 'Install failed' }
           Get-ChildItem dist/Swatch -File -Recurse | ForEach-Object {
             $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
@@ -196,7 +198,7 @@ jobs:
             python tests/live_modes.py "$dir/runtime/swatch.exe"
             if ($LASTEXITCODE) { throw 'Live Reload modes failed' }
             $version = & "$dir\swatch.exe" --version
-            if ($version -notmatch '0\.3\.33' -or $LASTEXITCODE) { throw "Wrong version $version" }
+            if ($version -ne "Swatch $env:SWATCH_VERSION" -or $LASTEXITCODE) { throw "Wrong version $version" }
             & "$dir\swatch.exe" --check-config -c "$root\swatch.json"
             if ($LASTEXITCODE) { throw 'Configuration rejected' }
             $p = Start-Process "$dir\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru
