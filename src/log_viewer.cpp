@@ -38,6 +38,7 @@
 #include <algorithm>
 #include "breeze_icons.h"
 #include "settings_json.h"
+#include "project_log.h"
 #include "php_log.h"
 #include "log_file_reader.h"
 
@@ -48,7 +49,13 @@ constexpr int DiagnosticRole = Qt::UserRole + 3;
 constexpr int RecordIdRole = Qt::UserRole + 4;
 enum class Level { Plain, Ok, Error, Warning, Notice, Info };
 constexpr int InitialLines = 100;
-constexpr int MaxRows = 5000;
+swatch::LogLimits readLimits(const QString &path)
+{
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return {};
+    return swatch::LogLimits::from(swatch::parseConfig(file.readAll()).get());
+}
 constexpr int LineNumberWidth = 5;
 const QString TimeFormat = QStringLiteral("yyyy-MM-dd HH:mm:ss");
 
@@ -137,8 +144,8 @@ class LogViewer : public QWidget
 {
 public:
     LogViewer(const QString &project, const QString &unit, const QString &file, const QString &phpFile = {},
-              bool managedFile = false)
-        : journal(!unit.isEmpty()), logFile(file), phpFile(phpFile), managedFile(managedFile),
+              bool managedFile = false, int rows = 5000)
+        : maxRows(rows), journal(!unit.isEmpty()), logFile(file), phpFile(phpFile), managedFile(managedFile),
           stateGroup(QString::fromLatin1(QCryptographicHash::hash(
               (journal ? "journal:" + unit : "file:" + QFileInfo(file).absoluteFilePath()).toUtf8(),
               QCryptographicHash::Sha256).toHex())),
@@ -360,8 +367,8 @@ private:
 
     void finishRows(const QPersistentModelIndex &top)
     {
-        if (records.rowCount() > MaxRows)
-            records.removeRows(0, records.rowCount() - MaxRows);
+        if (records.rowCount() > maxRows)
+            records.removeRows(0, records.rowCount() - maxRows);
         view->doItemsLayout();
         if (following)
             view->scrollToBottom();
@@ -715,7 +722,7 @@ private:
             QFileInfo(logFile).absoluteFilePath() != QFileInfo(phpFile).absoluteFilePath();
         const auto question = truncate ?
             QStringLiteral("Очистить журнал проекта целиком, включая записи за пределами списка? "
-                           "Файл истории Swatch будет очищен.") :
+                           "Файл истории Swatch и его архивы будут очищены.") :
             QStringLiteral("Убрать из журнала Swatch все накопленные записи этого проекта?");
         if (QMessageBox::question(this, windowTitle(), question, QMessageBox::Yes | QMessageBox::No,
                                   QMessageBox::No) != QMessageBox::Yes)
@@ -731,7 +738,9 @@ private:
         if (truncate) {
             const QFileInfo info(logFile);
             QFile file(logFile);
-            if (info.isSymLink() || (info.exists() && (!info.isFile() ||
+            QLockFile writer(logFile + ".write.lock");
+            if (!writer.tryLock(1000) || info.isSymLink() || !swatch::rotateLog(logFile, 0, false) ||
+                (info.exists() && (!info.isFile() ||
                 !file.open(QIODevice::ReadWrite) || !file.resize(0)))) {
                 QMessageBox::warning(this, windowTitle(), QStringLiteral("Не удалось очистить файл журнала."));
                 return;
@@ -802,6 +811,7 @@ private:
         copy->setEnabled(count > 0);
     }
 
+    const int maxRows;
     const bool journal;
     qint64 lineNumber = 0;
     bool following = true, changing = false, reading = true;
@@ -830,8 +840,50 @@ private:
 };
 }
 
+#ifdef Q_OS_LINUX
+#include <csignal>
+#include <unistd.h>
+
+// Preserve console output even when the log cannot be written or stdout closes.
+static int mirrorOutput(const QString &path, const QString &config)
+{
+    std::signal(SIGINT, SIG_IGN);
+    std::signal(SIGPIPE, SIG_IGN);
+    const auto limits = readLimits(config);
+    QByteArray pending;
+    bool warned = false;
+    char buffer[16384];
+    for (;;) {
+        const auto count = read(STDIN_FILENO, buffer, sizeof buffer);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count > 0) {
+            fwrite(buffer, 1, count, stdout);
+            fflush(stdout);
+            pending.append(buffer, count);
+        }
+        auto length = pending.lastIndexOf('\n') + 1;
+        if (count <= 0 || pending.size() >= 1024 * 1024)
+            length = pending.size();
+        if (length && !swatch::appendLog(path, pending.first(length), limits) && !warned) {
+            fputs("Swatch: не удалось записать журнал проекта.\n", stderr);
+            warned = true;
+        }
+        pending.remove(0, length);
+        if (count <= 0)
+            return count < 0 ? 1 : 0;
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_LINUX
+    if (argc == 4 && QByteArray(argv[1]) == "--mirror") {
+        QCoreApplication app(argc, argv);
+        return mirrorOutput(QFile::decodeName(argv[2]), QFile::decodeName(argv[3]));
+    }
+#endif
 #ifdef Q_OS_WIN
     QApplication app(argc, argv);
     const QStringList arguments = app.arguments();
@@ -861,7 +913,7 @@ int main(int argc, char **argv)
     if (parser.value(unit).isEmpty() && parser.value(file).isEmpty())
         parser.showHelp(2);
 
-    LogViewer viewer(parser.value(title), parser.value(unit), parser.value(file), phpLogPath(parser.value(config)), parser.isSet(managed));
+    LogViewer viewer(parser.value(title), parser.value(unit), parser.value(file), phpLogPath(parser.value(config)), parser.isSet(managed), readLimits(parser.value(config)).rows);
     viewer.show();
     return app.exec();
 }

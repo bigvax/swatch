@@ -22,6 +22,11 @@
 	// Записывать карту .css.map, чтобы в DevTools видеть исходные строки SCSS.
 	"sourceMap": true,
 
+	// Строк в окне, размер файла журнала в МиБ и число архивов (0 — без архивов).
+	"logMaxRows": 5000,
+	"logMaxMiB": 5,
+	"logArchives": 3,
+
 	// Системные уведомления об изменениях файлов и ошибках настраиваются отдельно.
 	"notifications": true,
 	"errorNotifications": true,

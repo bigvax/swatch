@@ -10,7 +10,7 @@ struct history {
 };
 
 char *history_path(const char *unit);
-void history_start(struct history *history, const char *unit);
+void history_start(struct history *history, const char *unit, const char *config);
 void history_stop(struct history *history);
 
 #endif

@@ -1450,7 +1450,7 @@ static bool interactive(json_object *config, char *root, const char *project,
     bool service = service_unit && strcmp(service_unit, unit) == 0;
     struct history history = {0};
     if (!service) {
-        history_start(&history, unit);
+        history_start(&history, unit, config_path);
         g_autoptr(GDateTime) now = g_date_time_new_now_local();
         g_autofree char *timestamp = g_date_time_format(now, "%Y-%m-%d %H:%M:%S %Z");
         printf("\n[%s] Проект: %s\n", timestamp, project);
@@ -1666,7 +1666,7 @@ int main(int argc, char **argv)
     if (action == RUN_TASK) {
         struct history history = {0};
         g_autofree char *unit = project_unit(absolute);
-        history_start(&history, unit);
+        history_start(&history, unit, absolute);
         result = build_tasks_run(tasks, task_name, task_log, NULL, task_cancelled);
         history_stop(&history);
     } else if (once) {
@@ -1675,7 +1675,7 @@ int main(int argc, char **argv)
         if ((member(config, "javascript") || member(config, "images")) && !stopped) {
             struct history history = {0};
             g_autofree char *unit = project_unit(absolute);
-            history_start(&history, unit);
+            history_start(&history, unit, absolute);
             js = build_tasks_run_builtin(tasks, task_log, NULL, task_cancelled);
             history_stop(&history);
         }
