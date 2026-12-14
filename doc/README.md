@@ -1,8 +1,8 @@
-# Swatch 0.3.29
+# Swatch 0.3.30
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.29](https://github.com/bigvax/swatch/releases/tag/v0.3.29) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.30](https://github.com/bigvax/swatch/releases/tag/v0.3.30) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-0.3.29-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-0.3.29-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.30/swatch-0.3.30-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.30/swatch-0.3.30-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.29-1_amd64.deb
+sudo apt install ./swatch-site_0.3.30-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -475,10 +475,10 @@ Swatch собирает JavaScript при старте, а затем после
 браузеру по умолчанию через `xdg-open`. Браузер сам решает, в какой
 вкладке его открыть.
 
-После успешной сборки SCSS Live Reload обновляет таблицы стилей сайта
-без перезагрузки страницы. HTML и CSS проксируются без кэширования.
-Правки PHP, шаблонов, HTML, JavaScript и ручные правки CSS вызывают
-обычную перезагрузку. При одновременной правке SCSS и этих файлов Swatch
+В списке [«При изменении CSS»](help.md#при-изменении-css) выбери режим для проекта (`liveReload.cssMode`).
+По умолчанию (`auto`) после сборки SCSS обновляются только стили, а после прямых правок CSS перезагружается страница.
+Режим `styles` обновляет только стили в обоих случаях, `page` перезагружает страницу целиком.
+HTML и CSS проксируются без кэширования. При одновременной правке SCSS и шаблона Swatch
 дожидается сборки и перезагружает страницу один раз.
 Ошибка Sass сама по себе обновление не запускает.
 

@@ -814,7 +814,35 @@ public:
         auto *reload = page(tabs, "Live Reload", "globe");
         auto *options = member(config, "liveReload");
         const bool liveEnabled = json_object_is_type(options, json_type_object);
-        live = checkbox(reload, "Обновлять страницу после изменений", liveEnabled);
+        auto *liveHeader = new QHBoxLayout;
+        live = new QCheckBox("Обновлять страницу после изменений");
+        live->setChecked(liveEnabled);
+        liveHeader->addWidget(live);
+        liveHeader->addStretch();
+        auto *modeLabel = new QLabel("При изменении CSS");
+        cssMode = new QComboBox;
+        cssMode->setAccessibleName(modeLabel->text());
+        cssMode->addItem("Автоматически", "auto");
+        cssMode->addItem("Только стили", "styles");
+        cssMode->addItem("Вся страница", "page");
+        cssMode->setCurrentIndex(qMax(0, cssMode->findData(stringValue(member(options, "cssMode"), "auto"))));
+        liveHeader->addWidget(modeLabel);
+        liveHeader->addWidget(cssMode);
+        reload->addRow(liveHeader);
+        auto *modeHint = new QLabel;
+        modeHint->setWordWrap(true);
+        const auto updateHint = [modeHint](int index) {
+            modeHint->setText(index == 0 ? "После сборки SCSS обновляются стили, при прямой правке CSS перезагружается страница."
+                              : index == 1 ? "При правке CSS и после сборки SCSS обновляются стили. Данные в формах сохраняются."
+                                           : "При правке CSS и после сборки SCSS страница перезагружается целиком.");
+        };
+        connect(cssMode, &QComboBox::currentIndexChanged, this, updateHint);
+        updateHint(cssMode->currentIndex());
+        reload->addRow(modeHint);
+        for (QWidget *field : QList<QWidget *>{modeLabel, cssMode, modeHint}) {
+            field->setEnabled(liveEnabled);
+            connect(live, &QCheckBox::toggled, field, &QWidget::setEnabled);
+        }
         auto *liveFields = new QWidget;
         auto *outer = new QVBoxLayout(liveFields);
         outer->setContentsMargins(0, 0, 0, 0);
@@ -1982,6 +2010,7 @@ private:
                 const auto key = routes->item(row, RoutePath)->text().trimmed().toUtf8();
                 json_object_object_add(map, key.constData(), jsonString(routes->item(row, RouteTarget)->text().trimmed()));
             }
+            json_object_object_add(reload, "cssMode", jsonString(cssMode->currentData().toString()));
             json_object_object_add(reload, "port", json_object_new_int(port->value()));
             json_object_object_add(reload, "lan", json_object_new_boolean(lan->isChecked()));
             json_object_object_add(reload, "watch", jsonString(liveWatch->text()));
@@ -2181,7 +2210,7 @@ private:
     const QString replaceDigest;
     Json baseline;
     QTableWidget *routes;
-    QComboBox *serverMode;
+    QComboBox *serverMode, *cssMode;
     QLineEdit *siteRoot;
     QLineEdit *name, *projectRoot, *description, *watch, *proxy, *liveWatch, *phpErrorLog;
     QLineEdit *jsEntry, *jsOutput;

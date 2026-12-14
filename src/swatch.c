@@ -750,6 +750,7 @@ struct live_settings {
     const struct build_tasks *tasks;
     char *root, *proxy;
     bool static_site;
+    enum css_mode css_mode;
     GHashTable *routes;
     char **ignored, **outputs;
     size_t ignored_count, output_count;
@@ -759,6 +760,7 @@ struct live_settings {
 };
 
 struct watcher {
+    bool directory_changed;
     int fd;
     char **paths;
     size_t capacity;
@@ -860,6 +862,8 @@ static struct live_settings live_settings(json_object *config, const char *base,
     if (json_object_object_get_ex(options, "lan", &lan) && !json_object_is_type(lan, json_type_boolean))
         fail("liveReload.lan должен быть true или false.");
     live.lan = json_object_get_boolean(lan);
+    const char *mode_error = live_css_mode(options, &live.css_mode);
+    if (mode_error) fail(mode_error);
     const char *directory = string(options, "watch");
     live.root = directory && *directory ? realpath(directory, NULL) : NULL;
     struct stat info;
@@ -1086,9 +1090,21 @@ static bool process_events(struct watcher *watcher, char *root, const struct liv
         fprintf(stderr, "Error: Ошибка наблюдения за %s: %s\n", root, strerror(errno));
         return false;
     }
+    if (refresh) watcher->directory_changed = true;
     if (pending)
         *deadline = milliseconds() + 180;
     return true;
+}
+
+static enum reload_kind page_event(const struct live_settings *live, GHashTable *changes)
+{
+    if (!g_hash_table_size(changes)) return RELOAD_PAGE;
+    GHashTableIter iter;
+    gpointer path;
+    g_hash_table_iter_init(&iter, changes);
+    while (g_hash_table_iter_next(&iter, &path, NULL))
+        if (!extension(path, ".css")) return RELOAD_PAGE;
+    return live_css_event(live->css_mode, false);
 }
 
 static void log_file_changes(GHashTable *paths, const char *status, const char *operation)
@@ -1158,7 +1174,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes))
         ok = false;
     if (ok && reload_css && ready_css && !pages_at)
-        live_notify(server, RELOAD_CSS);
+        live_notify(server, live_css_event(live->css_mode, true));
     while (ok && !stopped) {
         build_tasks_tick(tasks, task_log, NULL);
         long long next = scss_at && (!pages_at || scss_at < pages_at) ? scss_at : pages_at;
@@ -1239,16 +1255,19 @@ static bool watch(json_object *config, char *directory, const char *project, str
             }
             css_ready = reload_css && ready_css;
         }
-        if (pages_at && (css_ready || (now >= pages_at && (!scss_at || !reload_css)))) {
+        if (css_ready || (pages_at && now >= pages_at && (!scss_at || !reload_css))) {
+            enum reload_kind kind = pages_at ? page_event(live, page_changes)
+                                             : live_css_event(live->css_mode, true);
+            if (pages.directory_changed) kind = RELOAD_PAGE;
+            pages.directory_changed = false;
             pages_at = 0;
-            puts("Live reload: обновление страницы после изменения файлов.");
+            puts(kind == RELOAD_CSS ? "Live reload: обновление стилей."
+                                   : "Live reload: обновление страницы.");
             if (g_hash_table_size(page_changes))
-                notify_project(config, project, "Файлы изменились. Live Reload обновил страницу.", false);
+                notify_project(config, project, kind == RELOAD_CSS ? "Live Reload обновил стили."
+                                                                   : "Live Reload обновил страницу.", false);
             log_file_changes(page_changes, "Ok", "Live reload");
-            live_notify(server, RELOAD_PAGE);
-        } else if (css_ready) {
-            puts("Live reload: обновление стилей после сборки CSS.");
-            live_notify(server, RELOAD_CSS);
+            live_notify(server, kind);
         } else if (pages_at && scss_at && reload_css && pages_at < scss_at) {
             pages_at = scss_at;
         }
