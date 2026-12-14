@@ -42,7 +42,15 @@ int main(int argc, char **argv)
             ++flags;
         }
         requireTest(flags == 3, "three flags");
-        if (pass) break;
+        QPushButton *sizes = nullptr;
+        for (auto button : tabs->currentWidget()->findChildren<QPushButton *>())
+            if (button->accessibleName() == "Миниатюры") sizes = button;
+        requireTest(sizes != nullptr, "thumbnail settings");
+        if (pass) {
+            requireTest(sizes->text().contains("80, 160"), "reopen multiple sizes");
+            requireTest(!member(member(config.get(), "images"), "thumbnail"), "legacy size replaced");
+            break;
+        }
         QPushButton *preview = nullptr, *save = nullptr;
         for (auto button : dialog.findChildren<QPushButton *>()) {
             if (button->text() == "Показать план…") preview = button;
@@ -71,6 +79,20 @@ int main(int argc, char **argv)
                     root.entryList({"*.json"}, QDir::Files | QDir::Hidden).size() == 1, "no writes");
         requireTest(file.open(QIODevice::ReadOnly) && file.readAll() == raw, "unsaved");
         file.close();
+        QTimer::singleShot(0, [] {
+            auto modal = QApplication::activeModalWidget();
+            requireTest(modal != nullptr, "thumbnail dialog");
+            auto table = modal->findChild<QTableWidget *>();
+            requireTest(table && table->rowCount() == 1 && table->item(0, 2)->text() == "Photo-thumb.jpg", "legacy suffix");
+            for (auto b : modal->findChildren<QPushButton *>())
+                if (b->text() == "Добавить размер") b->click();
+            requireTest(table->rowCount() == 2, "second size");
+            auto suffix = qobject_cast<QLineEdit *>(table->cellWidget(1, 1));
+            suffix->setText("-preview");
+            requireTest(table->item(1, 2)->text() == "Photo-preview.jpg", "name preview");
+            modal->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+        });
+        sizes->click();
         save->click();
         requireTest(dialog.result() == QDialog::Accepted, "save");
     }

@@ -22,7 +22,7 @@ Swatch помогает разрабатывать сайты локально �
   менялись PHP, шаблоны, HTML или JavaScript, страница перезагружается один раз.
   В версии 0.3.24 статические сайты можно открывать через [встроенный HTTP-сервер](doc/help.md#live-reload). Для PHP используй прокси. Для каждого раздела можно выбрать встроенный сервер с локальной папкой или отдельный прокси. Все разделы доступны на одном порту. Для просмотра с телефона
   в той же сети можно включить LAN-предпросмотр и отсканировать QR-код.
-- **[Изображения](doc/help.md#изображения).** Оптимизация и миниатюры сохраняют формат оригинала.
+- **[Изображения](doc/help.md#изображения).** Можно задать несколько размеров миниатюр и суффикс для каждого размера. Оптимизация SVG включается отдельно.
   Регистр имени и расширения настраивается отдельно для каждой папки. По умолчанию имена сохраняются.
   Дополнительные WebP и AVIF можно разрешить для отдельных папок. Кнопка «Показать план…» позволяет проверить изменения до записи. Очистка по умолчанию выключена.
 - **Пользовательские задачи сборки.** [Задачи](doc/help.md#задачи-сборки) можно добавлять на вкладке «Постобработка» и запускать
@@ -39,14 +39,14 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Стабильная версия Swatch 0.3.28
+## Стабильная версия Swatch 0.3.29
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.28/swatch-site_0.3.28-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.28/swatch-0.3.28-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.28/swatch-0.3.28-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.28/swatch-0.3.28-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-site_0.3.29-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-0.3.29-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-0.3.29-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.29/swatch-0.3.29-win-x64.zip) |
 
-[Страница релиза v0.3.28](https://github.com/bigvax/swatch/releases/tag/v0.3.28)
+[Страница релиза v0.3.29](https://github.com/bigvax/swatch/releases/tag/v0.3.29)
 
 Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer и esbuild входят в сборки для Windows.
