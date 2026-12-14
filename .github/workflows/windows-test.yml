@@ -1,8 +1,8 @@
-name: Swatch 0.3.27 Windows test
+name: Swatch 0.3.28 Windows test
 on:
   workflow_dispatch:
   push:
-    branches: [release/v0.3.27]
+    branches: [release/v0.3.28]
 permissions:
   contents: read
 jobs:
@@ -35,7 +35,7 @@ jobs:
           d21d9f009b8923a9e35f77779a57062f503c6cedcfdfcc90287f8d5b1aea496f qt6-base-6.12.1-2
           9ca442aa23924c9dd4f07b551ad6c0f6cc590b4df062e75dbf094b15d65cbc65 qt6-svg-6.12.1-1
           PACKAGES
-          make -f Makefile.windows -j3 WIN_PREFIX="$PWD/sdk/mingw64" WIN_LIGHTNING=dist/Swatch/runtime/lightningcss_c_bindings.dll WIN_CC=x86_64-w64-mingw32-gcc-posix WIN_CXX=x86_64-w64-mingw32-g++-posix WIN_WINDRES=x86_64-w64-mingw32-windres
+          make -f Makefile.windows -j3 all build/windows/tests/image-dialog.exe WIN_PREFIX="$PWD/sdk/mingw64" WIN_LIGHTNING=dist/Swatch/runtime/lightningcss_c_bindings.dll WIN_CC=x86_64-w64-mingw32-gcc-posix WIN_CXX=x86_64-w64-mingw32-g++-posix WIN_WINDRES=x86_64-w64-mingw32-windres
           npm --prefix src/autoprefixer ci --os=win32 --cpu=x64 --include=optional --ignore-scripts --no-audit --no-fund
           rm -rf dist/Swatch/runtime/autoprefixer/node_modules src/autoprefixer/node_modules/.bin
           cp -r src/autoprefixer/node_modules src/autoprefixer/*.cjs dist/Swatch/runtime/autoprefixer/
@@ -47,12 +47,16 @@ jobs:
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
           cd dist
-          zip -qr swatch-0.3.27-win-x64.zip Swatch
+          zip -qr swatch-0.3.28-win-x64.zip Swatch
       - uses: actions/upload-artifact@v4
         with:
           name: Swatch-portable
           path: dist/*.zip
           compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Qt-test
+          path: build/windows/tests/image-dialog.exe
   installer:
     needs: portable
     runs-on: windows-2025
@@ -63,17 +67,21 @@ jobs:
         with:
           name: Swatch-portable
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: Qt-test
+          path: tests/bin
       - name: Compile Inno Setup 7 and install
         shell: pwsh
         run: |
-          Expand-Archive dist/swatch-0.3.27-win-x64.zip dist
+          Expand-Archive dist/swatch-0.3.28-win-x64.zip dist
           Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile inno.exe
           if ((Get-FileHash inno.exe).Hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw 'Inno Setup checksum' }
           $p = Start-Process .\inno.exe -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=C:\InnoBuild'
           if ($p.ExitCode) { throw "Inno Setup $($p.ExitCode)" }
           & C:\InnoBuild\ISCC.exe src\Swatch.iss
           if ($LASTEXITCODE) { throw 'ISCC failed' }
-          $p = Start-Process .\dist\swatch-0.3.27-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
+          $p = Start-Process .\dist\swatch-0.3.28-win-x64-setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch' -PassThru -Wait
           if ($p.ExitCode) { throw 'Install failed' }
           Get-ChildItem dist/Swatch -File -Recurse | ForEach-Object {
             $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
@@ -93,6 +101,14 @@ jobs:
           '{"name":"Demo","tray":false,"liveReload":{"staticRoot":"сайт","port":18888,"watch":"сайт","extensions":[".html",".css"]}}' | Set-Content "$root\swatch.json" -Encoding utf8NoBOM
           '<body>demo</body>' | Set-Content "$root\сайт\index.html"
           foreach ($dir in @((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')) {
+            foreach ($index in 0..7) {
+              $file = "help-$index.png"
+              if ((Get-FileHash "doc/$file").Hash -ne (Get-FileHash "$dir/runtime/doc/$file").Hash) { throw $file }
+            }
+            Copy-Item tests/bin/image-dialog.exe "$dir/runtime/"
+            & "$dir/runtime/image-dialog.exe"
+            if ($LASTEXITCODE) { throw 'Qt dialog failed' }
+            Remove-Item "$dir/runtime/image-dialog.exe"
             $project = Join-Path $root ([Guid]::NewGuid().ToString())
             New-Item -Type Directory "$project/art/gallery" -Force
             Copy-Item doc/help-2.png "$project/art/gallery/Photo.PNG"
@@ -117,9 +133,29 @@ jobs:
             & "$dir/swatch.exe" --task images -c $file
             $names = @(Get-ChildItem $img -Name)
             if ($LASTEXITCODE -or $names -cnotcontains 'photo.png' -or $names -cnotcontains 'photo-thumb.avif' -or (Get-ChildItem "$project/art/gallery" -Name) -cnotcontains 'Photo.PNG') { throw 'Image case failed' }
+            $options.removeRenamed = $true
+            $options.removeMissing = $true
+            $options.caseFolders['art/gallery'].name = 'upper'
+            $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
+            $node = "$dir/runtime/autoprefixer/node.exe"
+            $script = "$dir/runtime/autoprefixer/images.cjs"
+            Push-Location $project
+            try {
+              $plan = @($options | ConvertTo-Json -Depth 6 | & $node $script --preview)
+              if ($LASTEXITCODE -or $plan.Count -ne 4 -or ($plan -match 'Удалить')) { throw "NTFS plan $plan" }
+              if (@(Get-ChildItem $img -Name) -cnotcontains 'photo.png') { throw 'Preview modified file' }
+              & "$dir/swatch.exe" --task images -c $file
+              if ($LASTEXITCODE -or @(Get-ChildItem $img -Name) -cnotcontains 'PHOTO.png') { throw 'Uppercase failed' }
+              Remove-Item "$project/art/gallery/Photo.PNG"
+              $plan = @($options | ConvertTo-Json -Depth 6 | & $node $script --preview)
+              if ($LASTEXITCODE -or @($plan -match 'Удалить').Count -ne 3) { throw "Cleanup plan $plan" }
+              & "$dir/swatch.exe" --task images -c $file
+              if ($LASTEXITCODE -or @(Get-ChildItem $img -Name).Count -ne 1 -or !(Test-Path "$img/PHOTO.png")) { throw 'Cleanup failed' }
+              Write-Host "$dir NTFS preview, cleanup and help OK"
+            } finally { Pop-Location }
             Write-Host "$dir Images OK"
             $version = & "$dir\swatch.exe" --version
-            if ($version -notmatch '0\.3\.27' -or $LASTEXITCODE) { throw "Wrong version $version" }
+            if ($version -notmatch '0\.3\.28' -or $LASTEXITCODE) { throw "Wrong version $version" }
             & "$dir\swatch.exe" --check-config -c "$root\swatch.json"
             if ($LASTEXITCODE) { throw 'Configuration rejected' }
             $p = Start-Process "$dir\runtime\swatch.exe" -ArgumentList "-c $root\swatch.json" -PassThru

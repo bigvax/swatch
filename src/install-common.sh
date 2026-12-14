@@ -10,7 +10,7 @@ swatch_files=(
     icons/breeze/{16,22}/{application-exit,code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,external-link-symbolic,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,help-about,link,list-add,media-playback-playing,media-playback-stopped,paint-none,view-filter,view-list-text,view-refresh,window-close}.svg
     icons/breeze/22/{data-error,data-information,data-success}.svg
     install.sh install-common.sh
-    doc/help.md doc/help-{0..6}.png
+    doc/help.md doc/help-{0..7}.png
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt doc/qrcodegen-LICENSE.txt
     doc/breeze-icons-NOTICE.txt doc/GPL-3.0.txt doc/LGPL-3.0.txt
