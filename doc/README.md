@@ -1,8 +1,8 @@
-# Swatch 0.3.32
+# Swatch 0.3.33
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.32](https://github.com/bigvax/swatch/releases/tag/v0.3.32) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.33](https://github.com/bigvax/swatch/releases/tag/v0.3.33) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.32/swatch-0.3.32-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.32/swatch-0.3.32-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.33/swatch-0.3.33-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.33/swatch-0.3.33-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.32-1_amd64.deb
+sudo apt install ./swatch-site_0.3.33-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -217,6 +217,12 @@ swatch --help
 Служба при этом остаётся активной, чтобы можно было снова запустить
 наблюдение из трея. «Выход» в трее и опция `--stop` завершают службу целиком.
 Для запуска в терминале используй `./build/swatch demo`.
+
+## Обновления Swatch
+
+Открой в трее «О программе → Проверить обновления…». Swatch покажет стабильный выпуск GitHub и ссылки на доступные пакеты для твоей системы. Установка выполняется вручную.
+
+[Проверку при запуске](help.md#проверка-обновлений) можно включить по желанию. Настройка общая для всех проектов с треем. По умолчанию автоматические запросы выключены.
 
 ## Значок проекта и уведомления на Linux
 

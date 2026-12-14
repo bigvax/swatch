@@ -24,7 +24,7 @@ all: $(WIN_BUILD)/swatch.exe $(WIN_BUILD)/Swatch-Tray.exe $(WIN_BUILD)/swatch-se
 $(WIN_BUILD):
 	mkdir -p $@
 
-$(WIN_BUILD)/windows.o: src/windows.cpp src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/static_site.h src/build_tasks.h src/settings_json.h src/project_log.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
+$(WIN_BUILD)/windows.o: src/windows.cpp src/update_schedule.h src/php_log.h src/php_log_watch.h src/css_format.h src/lightning.h src/live.h src/static_site.h src/build_tasks.h src/settings_json.h src/project_log.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(GLIB_FLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -c $< -o $@
 
 $(WIN_BUILD)/css_format.o: src/css_format.c src/css_format.h | $(WIN_BUILD)
@@ -54,8 +54,8 @@ $(WIN_BUILD)/Swatch-Tray.exe: $(WIN_BUILD)/windows.o $(WIN_BUILD)/css_format.o $
 $(WIN_BUILD)/%-icon.o: src/%.rc src/icons/%.ico Makefile.windows | $(WIN_BUILD)
 	$(WIN_WINDRES) --preprocessor "$(WIN_CC)" --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -I src -i $< -o $@
 
-$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp src/project_template.h $(WIN_BUILD)/swatch-settings-icon.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/lan.h src/vendor/qrcodegen/qrcodegen.h src/settings_json.h src/project_log.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB) $(LAN_LIBS)
+$(WIN_BUILD)/swatch-settings.exe: src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h $(WIN_BUILD)/swatch-settings-icon.o $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/lan.h src/vendor/qrcodegen/qrcodegen.h src/settings_json.h src/project_log.h src/settings_protocol.h $(ICON_HEADERS) Makefile.windows doc/README.md | $(WIN_BUILD)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) -lcurl $(JSON_LIB) $(LAN_LIBS)
 
 $(WIN_BUILD)/swatch-log.exe: src/log_viewer.cpp $(WIN_BUILD)/swatch-log-icon.o src/php_log.h src/log_file_reader.h src/settings_json.h src/project_log.h $(ICON_HEADERS) Makefile.windows | $(WIN_BUILD)
 	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -s -mwindows -o $@ $(filter %.cpp %.o,$^) $(QT_LIBS) $(JSON_LIB)
@@ -68,14 +68,18 @@ $(WIN_BUILD)/launcher/Swatch-Tray.exe: src/windows_launcher.c | $(WIN_BUILD)
 	mkdir -p $(@D)
 	$(WIN_CC) -O2 -Wall -Wextra -s -mwindows -DSWATCH_TRAY=1 -o $@ $< -luser32
 
-$(WIN_BUILD)/tests/image-dialog.exe: tests/image_dialog.cpp $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/settings.cpp src/project_template.h | $(WIN_BUILD)
+$(WIN_BUILD)/tests/image-dialog.exe: tests/image_dialog.cpp $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h | $(WIN_BUILD)
 	mkdir -p $(@D)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(filter %.o,$^) $(QT_LIBS) $(JSON_LIB) $(LAN_LIBS)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(filter %.o,$^) $(QT_LIBS) -lcurl $(JSON_LIB) $(LAN_LIBS)
 
 $(WIN_BUILD)/tests/log-rotation.exe: tests/log_rotation.cpp src/log_viewer.cpp src/project_log.h src/log_file_reader.h src/settings_json.h | $(WIN_BUILD)
 	mkdir -p $(@D)
 	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -s -o $@ $< $(QT_LIBS) $(JSON_LIB)
 
-$(WIN_BUILD)/tests/project-dialog.exe: tests/project_dialog.cpp $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/settings.cpp src/project_template.h | $(WIN_BUILD)
+$(WIN_BUILD)/tests/project-dialog.exe: tests/project_dialog.cpp $(WIN_BUILD)/lan.o $(WIN_BUILD)/qrcodegen.o src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h | $(WIN_BUILD)
 	mkdir -p $(@D)
-	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(filter %.o,$^) $(QT_LIBS) $(JSON_LIB) $(LAN_LIBS)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(filter %.o,$^) $(QT_LIBS) -lcurl $(JSON_LIB) $(LAN_LIBS)
+
+$(WIN_BUILD)/tests/test-updates.exe: tests/updates.cpp src/updates.h src/update_schedule.h Makefile.windows doc/README.md | $(WIN_BUILD)
+	mkdir -p $(@D)
+	$(WIN_CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' -s -o $@ $< $(QT_LIBS) -lcurl

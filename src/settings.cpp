@@ -74,6 +74,9 @@
 #include "settings_protocol.h"
 #include "settings_json.h"
 #include "project_log.h"
+#include "updates.h"
+#include "update_schedule.h"
+#include <QTimer>
 #include "project_template.h"
 #include "vendor/qrcodegen/qrcodegen.h"
 
@@ -429,6 +432,138 @@ private:
     QSvgRenderer renderer;
 };
 
+class UpdateDialog : public QDialog
+{
+public:
+    explicit UpdateDialog(QWidget *parent = nullptr) : QDialog(parent)
+    {
+        setWindowTitle("Обновления Swatch");
+        setMinimumWidth(470);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(18, 16, 18, 14);
+        layout->setSpacing(12);
+        auto *top = new QHBoxLayout;
+        auto *logo = new QLabel;
+        logo->setPixmap(windowIcon().pixmap(40, 40));
+        top->addWidget(logo);
+        auto *texts = new QVBoxLayout;
+        status = new QLabel;
+        status->setTextFormat(Qt::PlainText);
+        auto font = status->font();
+        font.setBold(true);
+        status->setFont(font);
+        texts->addWidget(status);
+        texts->addWidget(new QLabel("Установлена версия " SWATCH_VERSION));
+        top->addLayout(texts, 1);
+        layout->addLayout(top);
+        links = new QLabel;
+        links->setOpenExternalLinks(true);
+        links->setTextFormat(Qt::RichText);
+        layout->addWidget(links);
+        auto *daily = new QCheckBox("Проверять при запуске проекта не чаще раза в сутки");
+        daily->setToolTip("Общая настройка для всех проектов с включённым значком в трее.");
+        daily->setChecked(QFileInfo(updatePreference()).isFile());
+        connect(daily, &QCheckBox::clicked, this, [this, daily](bool checked) {
+            if (!scheduleUpdate(updatePreference(), checked)) {
+                daily->setChecked(!checked);
+                QMessageBox::warning(this, windowTitle(), "Не удалось сохранить настройку проверки обновлений.");
+            }
+        });
+        layout->addWidget(daily);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        retry = buttons->addButton("Проверить ещё раз", QDialogButtonBox::ActionRole);
+        retry->setIcon(breezeIcon("view-refresh"));
+        buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        layout->addWidget(buttons);
+        connect(retry, &QPushButton::clicked, this, [this] { checkNow(); });
+        hideConsoleWindow(request);
+        connect(&request, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                showFailure("Не удалось запустить проверку обновлений.");
+        });
+        connect(&request, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exit) {
+            const auto error = QString::fromUtf8(request.readAllStandardError()).trimmed();
+            const auto data = request.readAllStandardOutput();
+            if (exit != QProcess::NormalExit || code != 0) {
+                showFailure(error.isEmpty() ? "Не удалось проверить обновления." : error);
+                return;
+            }
+#ifdef Q_OS_WIN
+            constexpr bool windows = true;
+#else
+            constexpr bool windows = false;
+#endif
+            display(parseRelease(data, SWATCH_VERSION, windows));
+        });
+    }
+
+    ~UpdateDialog() override
+    {
+        request.disconnect(this);
+        if (request.state() != QProcess::NotRunning) {
+            request.kill();
+            request.waitForFinished(1000);
+        }
+    }
+
+    void checkNow(bool silent = false)
+    {
+        background = silent;
+        retry->setEnabled(false);
+        status->setText("Проверяю обновления на GitHub…");
+        links->setText(releasesLink());
+        request.start(QCoreApplication::applicationFilePath(), {"--fetch-release"});
+    }
+
+    void display(const Release &release)
+    {
+        if (background) {
+            if (!release.newer || !QFileInfo(updatePreference()).isFile()) {
+                QCoreApplication::quit();
+                return;
+            }
+            background = false;
+            show();
+        }
+        if (!release.error.isEmpty()) {
+            showFailure(release.error);
+            return;
+        }
+        retry->setEnabled(true);
+        status->setText(release.newer ? "Доступна версия " + release.version : "Новых версий нет");
+        QStringList items;
+        for (const auto &asset : release.downloads)
+            items << QString("<a href='%1'>%2</a>").arg(asset.second, asset.first);
+        items << QString("<a href='%1'>Описание выпуска %2</a>").arg(release.page, release.version);
+        links->setText(items.join(" &nbsp;·&nbsp; "));
+        adjustSize();
+    }
+
+private:
+    static QString releasesLink()
+    {
+        return "<a href='https://github.com/bigvax/swatch/releases'>Все выпуски на GitHub</a>";
+    }
+
+    void showFailure(const QString &message)
+    {
+        if (background) {
+            QCoreApplication::quit();
+            return;
+        }
+        status->setText(message);
+        links->setText(releasesLink());
+        retry->setEnabled(true);
+    }
+
+    bool background = false;
+    QLabel *status, *links;
+    QPushButton *retry;
+    QProcess request;
+};
+
+
 void showAbout()
 {
     QDialog dialog;
@@ -450,6 +585,13 @@ void showAbout()
     auto *title = new QLabel(QStringLiteral("<h2>Swatch для&nbsp;%1&nbsp;v%2</h2>")
                              .arg(platform, QStringLiteral(SWATCH_VERSION).toHtmlEscaped()));
     header->addWidget(title, 1);
+    auto *updates = new QPushButton(breezeIcon("view-refresh"), "Проверить обновления…");
+    header->addWidget(updates);
+    QObject::connect(updates, &QPushButton::clicked, &dialog, [&dialog] {
+        UpdateDialog check(&dialog);
+        check.checkNow();
+        check.exec();
+    });
     layout->addLayout(header);
     auto *tabs = new QTabWidget;
     layout->addWidget(tabs, 1);
@@ -1205,6 +1347,7 @@ private:
             routes->insertRow(row);
             routes->setItem(row, RoutePath, new QTableWidgetItem(prefix));
             auto *mode = new QComboBox;
+            mode->setStyleSheet("QComboBox { padding-left: 8px; }");
             mode->addItems({"Встроенный сервер", "Прокси"});
             mode->setCurrentIndex(remote ? 1 : 0);
             routes->setColumnWidth(RouteMode, qMax(220, mode->sizeHint().width() + 10));
@@ -2525,6 +2668,8 @@ void newProject()
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && QByteArray(argv[1]) == "--fetch-release")
+        return swatch::fetchRelease();
 #ifdef Q_OS_WIN
     QApplication app(argc, argv);
     const QStringList arguments = app.arguments();
@@ -2541,6 +2686,13 @@ int main(int argc, char **argv)
     const XfceTheme theme;
 #endif
     app.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/swatch-settings" + iconExtension()));
+    if (arguments.size() == 2 && arguments[1] == "--auto-update-check") {
+        if (!scheduleUpdate(updatePreference(), true, true))
+            return 0;
+        UpdateDialog dialog;
+        QTimer::singleShot(0, &dialog, [&dialog] { dialog.checkNow(true); });
+        return app.exec();
+    }
     if (arguments.size() == 2 && arguments[1] == "--about") {
         showAbout();
         return 0;

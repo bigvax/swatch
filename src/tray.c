@@ -817,6 +817,16 @@ static void *serve_tray(void *data)
             watcher_available, watcher_gone, tray, NULL);
         guint notifications = g_bus_watch_name_on_connection(tray->bus, NOTIFICATIONS,
             G_BUS_NAME_WATCHER_FLAGS_AUTO_START, notifications_available, notifications_gone, tray, NULL);
+        g_autofree char *preference = g_build_filename(g_get_user_config_dir(), "swatch", "updates.enabled", NULL);
+        if (g_file_test(preference, G_FILE_TEST_IS_REGULAR)) {
+            g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+            g_autofree char *dir = exe ? g_path_get_dirname(exe) : NULL;
+            if (dir) {
+                g_autofree char *editor = g_build_filename(dir, "swatch-settings", NULL);
+                char *args[] = {editor, "--auto-update-check", NULL};
+                launch_desktop_command(tray, args, OPEN_ABOUT);
+            }
+        }
         g_main_loop_run(tray->loop);
         close_status(tray);
         g_bus_unwatch_name(notifications);

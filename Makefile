@@ -106,12 +106,12 @@ build/qrcodegen.o: src/vendor/qrcodegen/qrcodegen.c src/vendor/qrcodegen/qrcodeg
 	mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/swatch-settings: src/settings.cpp src/project_template.h src/settings_protocol.h src/settings_json.h src/project_log.h $(ICON_HEADERS) src/breeze_desktop.h src/lan.h src/vendor/qrcodegen/qrcodegen.h build/breeze_desktop.o build/lan.o build/qrcodegen.o Makefile doc/README.md | $(ICONS)
+build/swatch-settings: src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h src/settings_protocol.h src/settings_json.h src/project_log.h $(ICON_HEADERS) src/breeze_desktop.h src/lan.h src/vendor/qrcodegen/qrcodegen.h build/breeze_desktop.o build/lan.o build/qrcodegen.o Makefile doc/README.md | $(ICONS)
 ifdef VIEWER_PC
 	$(call check-pc,$(VIEWER_PC) $(filter json-c,$(CORE_PC)))
 endif
 	mkdir -p $(@D)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) $(LDLIBS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) -lcurl $(LDLIBS)
 
 $(DART_SASS) $(LIGHTNING_LIB): build/%: src/vendor/%
 	mkdir -p $(@D)
@@ -124,11 +124,14 @@ $(ASSETS) build/autoprefixer/package.json build/autoprefixer/package-lock.json: 
 clean:
 	$(RM) -r build
 
-build/image-dialog: tests/image_dialog.cpp src/settings.cpp src/project_template.h build/lan.o build/qrcodegen.o build/breeze_desktop.o
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) $(LDLIBS)
+build/image-dialog: tests/image_dialog.cpp src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h build/lan.o build/qrcodegen.o build/breeze_desktop.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) -lcurl $(LDLIBS)
 
 build/log-rotation: tests/log_rotation.cpp src/log_viewer.cpp src/project_log.h src/log_file_reader.h src/settings_json.h | build/swatch-log
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) $(JSON_C_LIBS) $(LDLIBS)
 
-build/project-dialog: tests/project_dialog.cpp src/settings.cpp src/project_template.h build/lan.o build/qrcodegen.o build/breeze_desktop.o
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) $(LDLIBS)
+build/project-dialog: tests/project_dialog.cpp src/settings.cpp src/updates.h src/update_schedule.h src/project_template.h build/lan.o build/qrcodegen.o build/breeze_desktop.o
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -O0 -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(JSON_C_CFLAGS) $(TRAY_CFLAGS) $(LDFLAGS) -o $@ $< $(filter %.o,$^) $(VIEWER_LIBS) $(JSON_C_LIBS) $(TRAY_LIBS) -lcurl $(LDLIBS)
+
+build/test-updates: tests/updates.cpp src/updates.h src/update_schedule.h Makefile | build/swatch-settings
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -DSWATCH_VERSION='"$(SWATCH_VERSION)"' $(VIEWER_CFLAGS) $(LDFLAGS) -o $@ $< $(VIEWER_LIBS) -lcurl $(LDLIBS)
