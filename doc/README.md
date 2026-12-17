@@ -1,8 +1,8 @@
-# Swatch 0.3.37
+# Swatch 0.3.38
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.37](https://github.com/bigvax/swatch/releases/tag/v0.3.37) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.38](https://github.com/bigvax/swatch/releases/tag/v0.3.38) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,9 +19,9 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-0.3.38-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-0.3.38-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -132,7 +132,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.37-1_amd64.deb
+sudo apt install ./swatch-site_0.3.38-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
