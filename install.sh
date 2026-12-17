@@ -49,6 +49,8 @@ prefix=$(realpath -m -- "$selected_prefix")
 lib_dir="$prefix/lib"
 bin_dir="$prefix/bin"
 runtime="$lib_dir/swatch"
+menu_dir="$prefix/share/applications"
+menu_entry="$menu_dir/swatch-site.desktop"
 
 declare -A commands=([swatch]=swatch [swatch-install]=install.sh)
 
@@ -56,6 +58,12 @@ remove_link() {
     local name=$1 target=$2
     if [[ -L $bin_dir/$name && $(readlink -- "$bin_dir/$name") == "$runtime/$target" ]]; then
         rm -f -- "$bin_dir/$name"
+    fi
+}
+
+remove_menu() {
+    if [[ -L $menu_entry && $(readlink -- "$menu_entry") == "$runtime/swatch.desktop" ]]; then
+        rm -f -- "$menu_entry"
     fi
 }
 
@@ -70,6 +78,7 @@ remove_installation() {
         remove_link "$name" "${commands[$name]}"
     done
     remove_link swatch-uninstall uninstall.sh
+    remove_menu
 
     if [[ ! -d $runtime ]]; then
         printf 'Swatch не установлен в %s\n' "$prefix"
@@ -130,7 +139,7 @@ package_file() {
     mode=644
     case $1 in
         install.sh) source_file="$package/$1"; mode=755 ;;
-        install-common.sh) source_file="$package/src/$1" ;;
+        install-common.sh|swatch.desktop) source_file="$package/src/$1" ;;
         LICENSE|doc/*) source_file="$package/$1" ;;
         swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node|autoprefixer/node_modules/@esbuild/*/bin/esbuild)
             source_file="$package/build/$1"; mode=755 ;;
@@ -145,7 +154,7 @@ for path in "${swatch_files[@]}" "${package_modules[@]}"; do
         die "Файл не найден: $source_file. Распакуй архив полностью или выполни make."
 done
 
-mkdir -p -- "$lib_dir" "$bin_dir"
+mkdir -p -- "$lib_dir" "$bin_dir" "$menu_dir"
 exec {lock_fd}<"$lib_dir"
 flock -x "$lock_fd"
 check_runtime
@@ -153,9 +162,15 @@ for name in "${!commands[@]}"; do
     check_link "$name" "${commands[$name]}"
 done
 
+if [[ -e $menu_entry || -L $menu_entry ]]; then
+    [[ -L $menu_entry && $(readlink -- "$menu_entry") == "$runtime/swatch.desktop" ]] ||
+        die "Пункт меню уже установлен другим способом: $menu_entry"
+fi
+
 stage=$(mktemp -d -- "$lib_dir/.swatch-stage.XXXXXXXX")
 backup=''
 linked=()
+menu_linked=false
 publish_attempted=false
 committed=false
 
@@ -164,6 +179,7 @@ cleanup() {
     trap - EXIT HUP INT TERM
     if [[ $committed == false ]]; then
         local name
+        if [[ $menu_linked == true ]]; then remove_menu; fi
         for name in "${linked[@]}"; do
             remove_link "$name" "${commands[$name]}"
         done
@@ -210,6 +226,32 @@ for path in "${swatch_files[@]}" "${package_modules[@]}"; do
     rm -f -- "$stage/runtime/$path"
     install -D -m "$mode" -- "$source_file" "$stage/runtime/$path"
 done
+# Exec uses an absolute path, so startup does not depend on the desktop PATH.
+desktop_value() {
+    local value=$1
+    value=${value//\\/\\\\}
+    value=${value//$'\n'/\\n}
+    value=${value//$'\r'/\\r}
+    value=${value//$'\t'/\\t}
+    printf '%s' "$value"
+}
+desktop_exec() {
+    local value=$1
+    value=${value//%/%%}
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\$/\\\$}
+    value=${value//\`/\\\`}
+    desktop_value "\"$value\""
+}
+while IFS= read -r line; do
+    case $line in
+        Exec=*) printf 'Exec=/usr/bin/env %s --projects\n' "$(desktop_exec "$runtime/swatch-settings")" ;;
+        Icon=*) printf 'Icon=%s\n' "$(desktop_value "$runtime/icons/icon.svg")" ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done < "$package/src/swatch.desktop" > "$stage/runtime/swatch.desktop"
+
 printf '%s\n%s\n' "$swatch_marker" "$prefix" > "$stage/runtime/.swatch-install"
 
 if [[ -d $runtime ]]; then
@@ -224,6 +266,10 @@ for name in "${!commands[@]}"; do
         ln -s -- "$runtime/${commands[$name]}" "$bin_dir/$name"
     fi
 done
+if [[ ! -L $menu_entry ]]; then
+    ln -s -- "$runtime/swatch.desktop" "$menu_entry"
+    menu_linked=true
+fi
 committed=true
 remove_link swatch-uninstall uninstall.sh
 
@@ -232,3 +278,4 @@ case :${PATH-}: in
     *":$bin_dir:"*) ;;
     *) printf 'Каталог %s отсутствует в PATH. Можно запустить Swatch по полному пути.\n' "$bin_dir" ;;
 esac
+
