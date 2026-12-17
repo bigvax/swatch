@@ -16,7 +16,7 @@ cp -a -- Makefile Makefile.windows LICENSE README.md install.sh doc src "$tree/"
 rm -rf -- "$tree/src/autoprefixer/node_modules"
 for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
-        LICENSE|doc/*|install.sh|install-common.sh) continue ;;
+        LICENSE|doc/*|install.sh|install-common.sh|swatch.desktop) continue ;;
     esac
     mkdir -p "$tree/build/$(dirname -- "$path")"
     cp -p -- "build/$path" "$tree/build/$path"
