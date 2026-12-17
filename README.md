@@ -39,16 +39,16 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Стабильная версия Swatch 0.3.37
+## Стабильная версия Swatch 0.3.38
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-site_0.3.37-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-site_0.3.38-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-0.3.38-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-0.3.38-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.38/swatch-0.3.38-win-x64.zip) |
 
-[Страница релиза v0.3.37](https://github.com/bigvax/swatch/releases/tag/v0.3.37)
+[Страница релиза v0.3.38](https://github.com/bigvax/swatch/releases/tag/v0.3.38)
 
-Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
+Установщик Windows добавляет Swatch в меню «Пуск» и предлагает создать ярлык рабочего стола (включено по умолчанию). Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer и esbuild входят в сборки для Windows.
 
 Swatch проверен на **MS Windows 11 26H2**.
@@ -65,7 +65,7 @@ Lubuntu 26.10 с LXQt и Xubuntu 26.10 с Xfce**.
 
 Работают значок и меню в трее, журнал проекта, системные уведомления и Live Reload после изменения SCSS.
 
-Swatch можно установить из пакета `.deb` или через `install.sh`. После установки Swatch появляется в разделе «Разработка» главного меню: можно выбрать зарегистрированный проект, запустить его, открыть настройки или создать новый.
+Swatch можно установить из пакета `.deb` или через `install.sh`. После установки Swatch появляется в разделе «Разработка» главного меню: можно выбрать зарегистрированный проект по имени и описанию, запустить его, открыть настройки или создать новый.
 
 [Установка, настройка и сборка](doc/README.md) · [История изменений](doc/CHANGELOG.md)
 

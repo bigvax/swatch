@@ -78,6 +78,7 @@
 #include "update_schedule.h"
 #include <QTimer>
 #include "project_template.h"
+#include "project_picker.h"
 #include "vendor/qrcodegen/qrcodegen.h"
 
 namespace {
@@ -2922,20 +2923,12 @@ void projectsWindow()
     QDialog dialog;
     dialog.setWindowTitle("Swatch");
     dialog.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
-    dialog.resize(560, 300);
+    dialog.resize(640, 320);
     auto *layout = new QVBoxLayout(&dialog);
     layout->addWidget(new QLabel("Проекты Swatch"));
-    auto *projects = new QListWidget;
+    auto *projects = new QTreeWidget;
     layout->addWidget(projects, 1);
-    const auto registered = projectSamples();
-    for (auto it = registered.cbegin(); it != registered.cend(); ++it) {
-        const auto path = it.value();
-        if (!QFileInfo(path).isFile())
-            continue;
-        auto *item = new QListWidgetItem(it.key(), projects);
-        item->setData(Qt::UserRole, path);
-        item->setToolTip(QDir::toNativeSeparators(path));
-    }
+    populateProjectPicker(projects, projectSamples());
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
     auto *start = buttons->addButton("Запустить", QDialogButtonBox::ActionRole);
@@ -2949,7 +2942,7 @@ void projectsWindow()
         start->setEnabled(projects->currentItem() != nullptr);
         settings->setEnabled(projects->currentItem() != nullptr);
     };
-    QObject::connect(projects, &QListWidget::currentItemChanged, &dialog, update);
+    QObject::connect(projects, &QTreeWidget::currentItemChanged, &dialog, update);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(create, &QPushButton::clicked, &dialog, [&] {
         dialog.hide();
@@ -2960,7 +2953,7 @@ void projectsWindow()
         auto *item = projects->currentItem();
         if (!item) return;
         if (QProcess::startDetached(applicationFile("swatch-settings"),
-                                    {item->data(Qt::UserRole).toString(), item->text()}))
+                                    {item->data(0, ProjectConfigRole).toString(), item->data(0, ProjectAliasRole).toString()}))
             dialog.accept();
         else
             QMessageBox::warning(&dialog, "Swatch", "Не удалось открыть настройки.");
@@ -2970,9 +2963,9 @@ void projectsWindow()
         if (!item) return;
         QProcess process;
         auto environment = QProcessEnvironment::systemEnvironment();
-        environment.insert("SWATCH_SERVICE_PROJECT", item->text());
+        environment.insert("SWATCH_SERVICE_PROJECT", item->data(0, ProjectAliasRole).toString());
         process.setProcessEnvironment(environment);
-        process.start(applicationFile("swatch"), {"--start", "--config", item->data(Qt::UserRole).toString()});
+        process.start(applicationFile("swatch"), {"--start", "--config", item->data(0, ProjectConfigRole).toString()});
         if (process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
             dialog.accept();
             return;
@@ -2988,9 +2981,8 @@ void projectsWindow()
         warning.setTextFormat(Qt::PlainText);
         warning.exec();
     });
-    if (projects->count())
-        projects->setCurrentRow(0);
-    else
+    QObject::connect(projects, &QTreeWidget::itemDoubleClicked, start, &QPushButton::click);
+    if (!projects->topLevelItemCount())
         layout->insertWidget(1, new QLabel("Нет зарегистрированных проектов. Создай новый проект."));
     update();
     dialog.exec();

@@ -3,7 +3,7 @@
 #endif
 
 #ifndef AppVersion
-  #define AppVersion "0.3.37"
+  #define AppVersion "0.3.38"
 #endif
 
 [Setup]
@@ -11,6 +11,7 @@ AppId={{DFD2BBE1-518F-4552-A6A0-E674CC4E2C4C}
 AppName=Swatch
 AppVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\Swatch
+DefaultGroupName=Swatch
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 SetupArchitecture=x64
@@ -31,7 +32,7 @@ Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 
 [InstallDelete]
 Type: files; Name: "{app}\runtime\icons\about.png"
