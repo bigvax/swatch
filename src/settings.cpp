@@ -933,8 +933,13 @@ private:
         scssExclude->setMaximumHeight(72);
         scssExclude->setToolTip("Папки относительно корня проекта или абсолютные пути. "
                                "Изменения в них и их подкаталогах не запускают сборку SCSS.");
-        auto *excludeBrowse = new QPushButton(breezeIcon("folder-open"), "Добавить исключение…");
-        build->addRow("", excludeBrowse);
+        auto *excludeBrowse = new QPushButton(breezeIcon("folder-open"), "Обзор папок…");
+        excludeBrowse->setAccessibleName("Обзор исключённых папок SCSS");
+        excludeBrowse->setToolTip("Выбрать папку и добавить её в список исключений");
+        auto *excludeActions = new QHBoxLayout;
+        excludeActions->addWidget(excludeBrowse);
+        excludeActions->addStretch();
+        build->addRow("", excludeActions);
         connect(excludeBrowse, &QPushButton::clicked, this, [this] {
             const auto base = projectDirectory();
             const auto chosen = QFileDialog::getExistingDirectory(this, "Исключить папку SCSS", base.absolutePath());
@@ -961,7 +966,7 @@ private:
         targets->setAccessibleName("Файлы сборки");
         build->addRow(targets);
         auto *rowButtons = new QGridLayout;
-        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить пару");
+        auto *add = new QPushButton(breezeIcon("list-add"), "Добавить пару…");
         auto *remove = new QPushButton(breezeIcon("paint-none"), "Удалить пару");
         remove->setEnabled(false);
         rowButtons->addWidget(add, 0, 0);
@@ -975,12 +980,7 @@ private:
         rowButtons->setColumnStretch(0, 1);
         rowButtons->setColumnStretch(1, 1);
         build->addRow(rowButtons);
-        connect(add, &QPushButton::clicked, this, [this] {
-            addTarget({}, {});
-            const int row = targets->rowCount() - 1;
-            targets->setCurrentCell(row, 0);
-            targets->editItem(targets->item(row, 0));
-        });
+        connect(add, &QPushButton::clicked, this, [this] { addTargetDialog(); });
         connect(remove, &QPushButton::clicked, this, [this] {
             if (targets->currentRow() >= 0)
                 targets->removeRow(targets->currentRow());
@@ -2234,30 +2234,92 @@ private:
         targets->setItem(row, 1, new QTableWidgetItem(output));
     }
 
+    static QString suggestedCss(const QString &scss)
+    {
+        const QFileInfo input(QDir::fromNativeSeparators(scss));
+        return QDir::cleanPath(input.dir().filePath(input.completeBaseName() + ".css"));
+    }
+
+    QString browseTarget(QWidget *parent, bool output, const QString &current) const
+    {
+        const QDir project = projectDirectory();
+        const auto start = project.absoluteFilePath(QDir::fromNativeSeparators(current));
+        QString chosen = output
+            ? QFileDialog::getSaveFileName(parent, "Выбрать файл CSS", start, "CSS (*.css)", nullptr, QFileDialog::DontConfirmOverwrite)
+            : QFileDialog::getOpenFileName(parent, "Выбрать исходный SCSS", start, "SCSS (*.scss)");
+        if (chosen.isEmpty()) return {};
+        if (output && QFileInfo(chosen).suffix().isEmpty())
+            chosen += ".css";
+        return project.relativeFilePath(chosen);
+    }
+
+    void addTargetDialog()
+    {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Добавить пару SCSS → CSS");
+        auto *form = new QFormLayout(&dialog);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        auto field = [this, form, &dialog](const QString &label, bool output) {
+            auto *row = new QHBoxLayout;
+            auto *line = new QLineEdit;
+            line->setAccessibleName(label);
+            auto *browse = new QPushButton(breezeIcon("document-open"), "Обзор…");
+            browse->setAccessibleName("Обзор " + label);
+            row->addWidget(line, 1);
+            row->addWidget(browse);
+            form->addRow(label, row);
+            connect(browse, &QPushButton::clicked, &dialog, [this, &dialog, line, output] {
+                const auto chosen = browseTarget(&dialog, output, line->text());
+                if (!chosen.isEmpty()) line->setText(chosen);
+            });
+            return line;
+        };
+        auto *input = field("Исходный SCSS", false);
+        auto *output = field("Готовый CSS", true);
+        input->setPlaceholderText("Путь к файлу .scss");
+        output->setPlaceholderText("Путь к файлу .css");
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        auto *ok = buttons->button(QDialogButtonBox::Ok);
+        ok->setText("Добавить");
+        ok->setIcon(breezeIcon("list-add"));
+        buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        form->addRow(buttons);
+        const auto update = [input, output, ok] {
+            ok->setEnabled(input->text().endsWith(".scss", Qt::CaseInsensitive) &&
+                           output->text().endsWith(".css", Qt::CaseInsensitive));
+        };
+        connect(input, &QLineEdit::textChanged, &dialog, [input, output, suggested = QString(), update]() mutable {
+            const QString next = input->text().endsWith(".scss", Qt::CaseInsensitive)
+                ? suggestedCss(input->text()) : QString();
+            if (output->text().isEmpty() || output->text() == suggested)
+                output->setText(next);
+            suggested = next;
+            update();
+        });
+        connect(output, &QLineEdit::textChanged, &dialog, update);
+        update();
+        dialog.resize(650, dialog.sizeHint().height());
+        if (dialog.exec() != QDialog::Accepted) return;
+        addTarget(QDir::fromNativeSeparators(input->text()), QDir::fromNativeSeparators(output->text()));
+        targets->setCurrentCell(targets->rowCount() - 1, 0);
+    }
+
     void chooseTarget(bool output)
     {
         int row = targets->currentRow();
-        const QDir project = projectDirectory();
-        QString start = project.absolutePath();
-        if (row >= 0)
-            start = project.absoluteFilePath(targets->item(row, output ? 1 : 0)->text());
-        const QString chosen = output
-            ? QFileDialog::getSaveFileName(this, "Выбрать файл CSS", start, "CSS (*.css)", nullptr, QFileDialog::DontConfirmOverwrite)
-            : QFileDialog::getOpenFileName(this, "Выбрать исходный SCSS", start, "SCSS (*.scss)");
-        if (chosen.isEmpty())
-            return;
-        const QString relative = project.relativeFilePath(chosen);
+        const auto current = row >= 0 ? targets->item(row, output ? 1 : 0)->text() : QString();
+        const auto relative = browseTarget(this, output, current);
+        if (relative.isEmpty()) return;
         if (row < 0) {
             addTarget(relative, {});
             row = targets->rowCount() - 1;
         } else {
             targets->item(row, output ? 1 : 0)->setText(relative);
         }
-        if (!output && targets->item(row, 1)->text().isEmpty()) {
-            const QFileInfo input(relative);
-            const QString suggested = input.dir().filePath(input.completeBaseName() + ".css");
-            targets->item(row, 1)->setText(QDir::cleanPath(suggested));
-        }
+        if (!output && targets->item(row, 1)->text().isEmpty())
+            targets->item(row, 1)->setText(suggestedCss(relative));
         targets->setCurrentCell(row, output ? 1 : 0);
     }
 

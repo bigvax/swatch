@@ -75,8 +75,66 @@ int main(int argc, char **argv)
     for (auto *group : advancedPage->findChildren<QGroupBox *>())
         sections << group->title();
     check(sections == QStringList{"Уведомления и трей", "Журнал ошибок PHP", "Журнал Swatch", "Предупреждения Sass"}, "advanced sections");
+    // Browse a directory and both paths in the new-pair dialog, then cancel
+    // a second addition. The Qt fileNameEdit works with non-native dialogs.
+    check(root.mkpath("lol/src/archive") && root.mkpath("lol/css"), "SCSS folders");
+    putFile(root.filePath("lol/src/other.scss"), "body {}");
+    auto choosePath = [&](const QString &path) {
+        auto *chooser = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        check(chooser, "SCSS file chooser");
+        auto *fileName = chooser->findChild<QLineEdit *>("fileNameEdit");
+        check(fileName, "SCSS chooser input");
+        fileName->setText(QDir::toNativeSeparators(path));
+        static_cast<QDialog *>(chooser)->accept();
+    };
+    QPlainTextEdit *excluded = nullptr;
     for (auto *field : scss->findChildren<QPlainTextEdit *>())
-        if (field->accessibleName() == "Исключённые папки SCSS") field->setPlainText("src/archive\nsrc/vendor");
+        if (field->accessibleName() == "Исключённые папки SCSS") excluded = field;
+    QPushButton *excludeBrowse = nullptr, *addPair = nullptr;
+    for (auto *button : scss->findChildren<QPushButton *>()) {
+        if (button->accessibleName() == "Обзор исключённых папок SCSS") excludeBrowse = button;
+        if (button->text() == "Добавить пару…") addPair = button;
+    }
+    check(excluded && excludeBrowse && addPair, "SCSS browse controls");
+    QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/src/archive")); });
+    excludeBrowse->click();
+    check(excluded->toPlainText() == "src/archive", "browse exclusion");
+    excluded->setPlainText("src/archive\nsrc/vendor");
+    auto *pairs = scss->findChild<QTableWidget *>();
+    check(pairs && pairs->rowCount() == 1, "initial pairs");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        check(dialog && dialog->windowTitle() == "Добавить пару SCSS → CSS", "pair dialog");
+        QLineEdit *input = nullptr, *output = nullptr;
+        for (auto *field : dialog->findChildren<QLineEdit *>()) {
+            if (field->accessibleName() == "Исходный SCSS") input = field;
+            if (field->accessibleName() == "Готовый CSS") output = field;
+        }
+        QPushButton *inputBrowse = nullptr, *outputBrowse = nullptr;
+        for (auto *button : dialog->findChildren<QPushButton *>()) {
+            if (button->accessibleName() == "Обзор Исходный SCSS") inputBrowse = button;
+            if (button->accessibleName() == "Обзор Готовый CSS") outputBrowse = button;
+        }
+        check(input && output && inputBrowse && outputBrowse, "pair browse controls");
+        QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/src/other.scss")); });
+        inputBrowse->click();
+        check(input->text() == "src/other.scss" && output->text() == "src/other.css", "SCSS and suggested CSS");
+        QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/css/other.css")); });
+        outputBrowse->click();
+        check(output->text() == "css/other.css", "CSS path");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    addPair->click();
+    check(pairs->rowCount() == 2 && pairs->item(1, 0)->text() == "src/other.scss" &&
+          pairs->item(1, 1)->text() == "css/other.css", "new pair");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        check(dialog, "cancel pair dialog");
+        dialog->reject();
+    });
+    addPair->click();
+    check(pairs->rowCount() == 2, "cancel leaves pairs");
+    pairs->removeRow(1);
     auto controls = format->findChildren<QComboBox *>();
     auto sizes = format->findChildren<QSpinBox *>();
     check(controls.size() == 2 && sizes.size() == 2, "format controls");
