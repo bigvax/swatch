@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Swatch
+GenericName=Web development tool
+GenericName[ru]=Инструмент веб-разработки
+Comment=SCSS watcher and Live Reload for local websites
+Comment[ru]=Автоматическая сборка SCSS и обновление локальных сайтов
+Exec=/usr/lib/swatch-site/swatch-settings --projects
+Icon=swatch-site
+Terminal=false
+Categories=Development;WebDevelopment;
+Keywords=SCSS;Sass;CSS;JavaScript;Live Reload;Web;
+StartupNotify=true
