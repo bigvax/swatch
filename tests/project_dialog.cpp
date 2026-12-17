@@ -158,7 +158,8 @@ int main(int argc, char **argv)
     json_object_object_add(copy.get(), "name", jsonString("different-project"));
     json_object_object_add(member(copy.get(), "liveReload"), "staticRoutes",
                            json_object_get(parseConfig(R"({"/docs/":"src"})").get()));
-    const auto importFile = root.filePath("import.json");
+    json_object_object_add(copy.get(), "tasks", json_object_get(member(cfg.get(), "tasks")));
+    const auto importFile = root.filePath("lol/import.json");
     putFile(importFile, QByteArray(json_object_to_json_string_ext(copy.get(), JSON_C_TO_STRING_PLAIN)));
     for (bool save : {false, true}) {
         SettingsDialog existing(source, "lol", data, cfg.get());
@@ -167,10 +168,13 @@ int main(int argc, char **argv)
         QTimer::singleShot(100, [&] {
             auto *chooser = qobject_cast<QFileDialog *>(app.activeModalWidget());
             check(chooser, "import chooser");
-            chooser->selectFile(importFile);
+            chooser->setDirectory(QFileInfo(importFile).absolutePath());
+            chooser->selectFile(QFileInfo(importFile).fileName());
+            check(chooser->selectedFiles().value(0) == importFile, "import path selected");
             QTimer::singleShot(100, [&] {
                 auto *confirm = qobject_cast<QMessageBox *>(app.activeModalWidget());
-                check(confirm && confirm->checkBox() && !confirm->checkBox()->isChecked(), "commands opt-in");
+                if (!confirm || !confirm->checkBox() || confirm->checkBox()->isChecked())
+                    qFatal("Import confirmation: %s", confirm ? qPrintable(confirm->text()) : "no message box");
                 confirm->button(QMessageBox::Ok)->click();
             });
             static_cast<QDialog *>(chooser)->accept();
