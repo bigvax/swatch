@@ -43,6 +43,11 @@ jobs:
             for file in doc/help-*.png doc/help.md; do cmp "$file" "$docs/${file##*/}"; done
           done
           for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
+            for size in 16 22; do
+              for icon in folder-pictures document-import; do
+                cmp "src/icons/breeze/$size/$icon.svg" "$dir/icons/breeze/$size/$icon.svg"
+              done
+            done
             "$dir/swatch" --version | grep -Fx "Swatch $version"
             cp build/image-dialog "$dir/"
             QT_QPA_PLATFORM=offscreen timeout 60 "$dir/image-dialog"

@@ -45,6 +45,7 @@ jobs:
           cp build/windows/launcher/*.exe dist/Swatch/
           rm -f dist/Swatch/runtime/icons/about.png
           cp src/icons/about.svg dist/Swatch/runtime/icons/
+          cp -r src/icons/breeze/. dist/Swatch/runtime/icons/breeze/
           cp doc/help* dist/Swatch/runtime/doc/
           cp doc/WINDOWS.md dist/Swatch/README-Windows.md
           version=$(head -n1 doc/README.md | cut -d" " -f3)
@@ -105,9 +106,15 @@ jobs:
           '{"name":"Demo","tray":false,"liveReload":{"staticRoot":"сайт","port":18888,"watch":"сайт","extensions":[".html",".css"]}}' | Set-Content "$root\swatch.json" -Encoding utf8NoBOM
           '<body>demo</body>' | Set-Content "$root\сайт\index.html"
           foreach ($dir in @((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')) {
-            foreach ($index in 0..10) {
+            foreach ($index in 0..11) {
               $file = "help-$index.png"
               if ((Get-FileHash "doc/$file").Hash -ne (Get-FileHash "$dir/runtime/doc/$file").Hash) { throw $file }
+            }
+            foreach ($size in 16,22) {
+              foreach ($icon in 'folder-pictures','document-import') {
+                $file = "icons/breeze/$size/$icon.svg"
+                if ((Get-FileHash "src/$file").Hash -ne (Get-FileHash "$dir/runtime/$file").Hash) { throw $file }
+              }
             }
             Copy-Item tests/bin/test-updates.exe "$dir/runtime/"
             $releaseJson = Join-Path $env:RUNNER_TEMP 'swatch-release.json'

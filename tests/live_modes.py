@@ -197,7 +197,17 @@ def scss_trees(extra):
             # Atomic replacement, including a nested partial imported by Sass.
             temporary = partial.with_suffix(".tmp")
             temporary.write_text("$color: rebeccapurple;")
-            temporary.replace(partial)
+            # Windows can briefly deny rename while Sass or the filesystem
+            # scanner has the old file open. Real editors retry such saves.
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    temporary.replace(partial)
+                    break
+                except PermissionError:
+                    if sys.platform != "win32" or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.05)
             wait_css(back_css, "rebeccapurple")
             time.sleep(.5)
             outside.write_text(".outside { color: chartreuse; }")
