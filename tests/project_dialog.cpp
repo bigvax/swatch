@@ -70,6 +70,71 @@ int main(int argc, char **argv)
         if (group->title() == "Формат CSS") format = group;
     }
     check(scss && format && scss->geometry().right() < format->geometry().left(), "two columns");
+    auto *advancedPage = tabs->widget(2);
+    QStringList sections;
+    for (auto *group : advancedPage->findChildren<QGroupBox *>())
+        sections << group->title();
+    check(sections == QStringList{"Уведомления и трей", "Журнал ошибок PHP", "Журнал Swatch", "Предупреждения Sass"}, "advanced sections");
+    // Browse a directory and both paths in the new-pair dialog, then cancel
+    // a second addition. The Qt fileNameEdit works with non-native dialogs.
+    check(root.mkpath("lol/src/archive") && root.mkpath("lol/css"), "SCSS folders");
+    putFile(root.filePath("lol/src/other.scss"), "body {}");
+    auto choosePath = [&](const QString &path) {
+        auto *chooser = qobject_cast<QFileDialog *>(app.activeModalWidget());
+        check(chooser, "SCSS file chooser");
+        auto *fileName = chooser->findChild<QLineEdit *>("fileNameEdit");
+        check(fileName, "SCSS chooser input");
+        fileName->setText(QDir::toNativeSeparators(path));
+        static_cast<QDialog *>(chooser)->accept();
+    };
+    QPlainTextEdit *excluded = nullptr;
+    for (auto *field : scss->findChildren<QPlainTextEdit *>())
+        if (field->accessibleName() == "Исключённые папки SCSS") excluded = field;
+    QPushButton *excludeBrowse = nullptr, *addPair = nullptr;
+    for (auto *button : scss->findChildren<QPushButton *>()) {
+        if (button->accessibleName() == "Обзор исключённых папок SCSS") excludeBrowse = button;
+        if (button->text() == "Добавить пару…") addPair = button;
+    }
+    check(excluded && excludeBrowse && addPair, "SCSS browse controls");
+    QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/src/archive")); });
+    excludeBrowse->click();
+    check(excluded->toPlainText() == "src/archive", "browse exclusion");
+    excluded->setPlainText("src/archive\nsrc/vendor");
+    auto *pairs = scss->findChild<QTableWidget *>();
+    check(pairs && pairs->rowCount() == 1, "initial pairs");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        check(dialog && dialog->windowTitle() == "Добавить пару SCSS → CSS", "pair dialog");
+        QLineEdit *input = nullptr, *output = nullptr;
+        for (auto *field : dialog->findChildren<QLineEdit *>()) {
+            if (field->accessibleName() == "Исходный SCSS") input = field;
+            if (field->accessibleName() == "Готовый CSS") output = field;
+        }
+        QPushButton *inputBrowse = nullptr, *outputBrowse = nullptr;
+        for (auto *button : dialog->findChildren<QPushButton *>()) {
+            if (button->accessibleName() == "Обзор Исходный SCSS") inputBrowse = button;
+            if (button->accessibleName() == "Обзор Готовый CSS") outputBrowse = button;
+        }
+        check(input && output && inputBrowse && outputBrowse, "pair browse controls");
+        QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/src/other.scss")); });
+        inputBrowse->click();
+        check(input->text() == "src/other.scss" && output->text() == "src/other.css", "SCSS and suggested CSS");
+        QTimer::singleShot(100, [&] { choosePath(root.filePath("lol/css/other.css")); });
+        outputBrowse->click();
+        check(output->text() == "css/other.css", "CSS path");
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+    });
+    addPair->click();
+    check(pairs->rowCount() == 2 && pairs->item(1, 0)->text() == "src/other.scss" &&
+          pairs->item(1, 1)->text() == "css/other.css", "new pair");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        check(dialog, "cancel pair dialog");
+        dialog->reject();
+    });
+    addPair->click();
+    check(pairs->rowCount() == 2, "cancel leaves pairs");
+    pairs->removeRow(1);
     auto controls = format->findChildren<QComboBox *>();
     auto sizes = format->findChildren<QSpinBox *>();
     check(controls.size() == 2 && sizes.size() == 2, "format controls");
@@ -103,6 +168,7 @@ int main(int argc, char **argv)
           json_object_get_int(member(copy.get(), "cssIndentTabs")) == 3 &&
           json_object_get_boolean(member(copy.get(), "sourceMap")), "CSS format export");
     check(readSettingsFile(source, error) == data, "unchanged");
+    check(listText(member(copy.get(), "scssExclude")) == "src/archive\nsrc/vendor", "SCSS exclusions export");
     for (int mode : {1, 2}) {
         const auto alias = QString(mode == 1 ? "Первый" : "Второй");
         const auto folder = root.filePath(alias);
@@ -144,6 +210,57 @@ int main(int argc, char **argv)
         check(stringValue(member(obj,"description")) == (mode == 1 ? "Original" : "Edited"), "source");
     }
     check(readSettingsFile(source, error) == data, "source unchanged");
+    // Existing-project import stages the entire template, retains the project
+    // identity, and only writes on explicit save.
+    putFile(root.filePath("lol/src/site.scss"), "body {color:red;}");
+    json_object_object_add(copy.get(), "name", jsonString("different-project"));
+    json_object_object_add(member(copy.get(), "liveReload"), "staticRoutes",
+                           json_object_get(parseConfig(R"({"/docs/":"src"})").get()));
+    json_object_object_add(copy.get(), "tasks", json_object_get(member(cfg.get(), "tasks")));
+    const auto importFile = root.filePath("lol/import.json");
+    putFile(importFile, QByteArray(json_object_to_json_string_ext(copy.get(), JSON_C_TO_STRING_PLAIN)));
+    for (bool save : {false, true}) {
+        SettingsDialog existing(source, "lol", data, cfg.get());
+        existing.show();
+        app.processEvents();
+        bool importButton = false;
+        for (auto *button : existing.findChildren<QPushButton *>())
+            if (button->text() == "Импорт настроек…") importButton = true;
+        check(importButton, "import button");
+        QTimer::singleShot(100, [&] {
+            auto *confirm = qobject_cast<QMessageBox *>(app.activeModalWidget());
+            if (!confirm || !confirm->checkBox() || confirm->checkBox()->isChecked())
+                qFatal("Import confirmation: %s", confirm ? qPrintable(confirm->text()) : "no message box");
+            confirm->button(QMessageBox::Ok)->click();
+        });
+        existing.importFromFile(importFile);
+        app.processEvents(); // queued rebuild
+        check(readSettingsFile(source, error) == data, "import staged");
+        bool description = false;
+        for (auto *line : existing.findChildren<QLineEdit *>())
+            if (line->text() == "Edited") description = true;
+        check(description, "imported form");
+        auto *liveTab = existing.findChild<QTabWidget *>()->widget(1);
+        auto *routeTable = liveTab->findChild<QTableWidget *>();
+        check(routeTable && routeTable->rowCount() == 1, "imported routes");
+        auto *routeCell = routeTable->cellWidget(0, 2);
+        check(routeCell && routeCell->findChild<QComboBox *>() &&
+              routeCell->layout()->contentsMargins().left() >= 4, "route selector inset");
+        if (save) {
+            for (auto *button : existing.findChildren<QPushButton *>())
+                if (button->text() == "Сохранить") { button->click(); break; }
+            check(existing.result() == QDialog::Accepted, "save imported");
+            auto result = parseConfig(readSettingsFile(source, error));
+            check(stringValue(member(result.get(), "name")) == "lol" &&
+                  stringValue(member(result.get(), "description")) == "Edited" &&
+                  listText(member(result.get(), "scssExclude")) == "src/archive\nsrc/vendor" &&
+                  json_object_get_int(member(result.get(), "extra")) == 123 &&
+                  !member(result.get(), "tasks"), "import saved");
+        } else {
+            existing.reject();
+            check(readSettingsFile(source, error) == data, "cancel import");
+        }
+    }
 #ifdef Q_OS_WIN
     check(QFile::remove(registry), "remove test registry");
 #endif

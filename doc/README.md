@@ -1,8 +1,8 @@
-# Swatch 0.3.36
+# Swatch 0.3.37
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.36](https://github.com/bigvax/swatch/releases/tag/v0.3.36) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.37](https://github.com/bigvax/swatch/releases/tag/v0.3.37) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.36/swatch-0.3.36-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.36/swatch-0.3.36-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.37/swatch-0.3.37-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -78,6 +78,8 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 Полная справка — `./build/swatch --help` или `./build/swatch -h`.
 Версия запущенного Swatch — `./build/swatch --version` или `./build/swatch -v`.
 
+Папки всех исходных файлов из `targets` и их подкаталоги наблюдаются автоматически, в том числе при нескольких независимых деревьях SCSS. Необязательное поле `watch` добавляет ещё одну папку для общих зависимостей; его можно оставить пустым или не указывать. Пересекающиеся деревья наблюдаются один раз. Это работает в Linux и Windows.
+
 Используются поля `name`, `watch`, `targets`, `style`, `sourceMap`,
 `silenceDeprecations` и `notifications` из существующей конфигурации.
 Поддерживаются комментарии в JSON. В Linux системные уведомления отправляются
@@ -88,6 +90,10 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 отсчитываются от основной папки. Если она задана относительным путём,
 он отсчитывается от `swatch.json`. По умолчанию основной остаётся папка
 с конфигом. Для SCSS вне основной папки можно указать абсолютные пути.
+`scssExclude` — необязательный массив папок, исключённых из наблюдения SCSS
+вместе с подкаталогами. Он не отменяет сборку явно настроенных пар при
+запуске, ручной сборке или изменении в остальных наблюдаемых папках.
+Импорт в существующий проект доступен рядом с экспортом на вкладке «Основные».
 
 При записи существующего CSS и карты сохраняются владелец, группа и права.
 Для записи в файл другого пользователя нужны права на запись в этот файл.
@@ -125,7 +131,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.36-1_amd64.deb
+sudo apt install ./swatch-site_0.3.37-1_amd64.deb
 /usr/bin/swatch --help
 ```
 

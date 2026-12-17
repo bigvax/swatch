@@ -99,3 +99,149 @@ def exercise(mode):
 
 for choice in (None, "auto", "styles", "page", "invalid"):
     exercise(choice)
+
+def scss_trees(extra):
+    """Independent input folders, overlapping roots, imports, and optional watch."""
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        project = root / "project"
+        front = project / "www" / "assets" / "scss"
+        back = project / "www" / "backend" / "assets" / "scss"
+        external = root / "outside project"
+        shared = project / "shared"
+        for directory in (front, back / "parts", external, shared):
+            directory.mkdir(parents=True)
+        main = front / "main.scss"
+        admin = back / "backend.scss"
+        partial = back / "parts" / "_color.scss"
+        nested = back / "parts" / "nested.scss"
+        outside = external / "outside.scss"
+        palette = shared / "_palette.scss"
+        palette.write_text("$color: red;")
+        main.write_text('.front { color: red; }' if extra != "shared" else
+                        '@use "../../../shared/palette"; .front { color: palette.$color; }')
+        admin.write_text('@use "parts/color"; .backend { color: color.$color; }')
+        partial.write_text("$color: red;")
+        nested.write_text(".nested { color: red; }")
+        outside.write_text(".outside { color: red; }")
+        main_css = project / "www" / "assets" / "css" / "main.css"
+        back_css = project / "www" / "backend" / "assets" / "css" / "backend.css"
+        nested_css = project / "nested.css"
+        outside_css = project / "outside.css"
+        settings = dict(projectRoot="project", tray=False, notifications=False,
+                        errorNotifications=False, cssProcessor="none",
+                        targets={
+                            main.relative_to(project).as_posix(): main_css.relative_to(project).as_posix(),
+                            admin.relative_to(project).as_posix(): back_css.relative_to(project).as_posix(),
+                            nested.relative_to(project).as_posix(): nested_css.name,
+                            outside.as_posix(): outside_css.name,
+                        })
+        if extra is not None:
+            settings["watch"] = extra
+        # Exclude an existing tree and a directory that will be created later.
+        # The similar prefix archive-active must still be observed.
+        archive = back / "archive"
+        archive.mkdir()
+        ignored = archive / "ignored.scss"
+        ignored.write_text(".ignored {color: red;}")
+        future = back / "future"
+        settings["scssExclude"] = [
+            archive.relative_to(project).as_posix(),
+            future.as_posix(),
+        ]
+        config = root / "swatch.json"
+        config.write_text(json.dumps(settings))
+        cmd = [binary, "-c", config]
+        assert subprocess.run([*cmd, "--check-config"]).returncode == 0
+        log = root / "scss.log"
+        with log.open("wb") as output:
+            proc = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT)
+
+        def wait_css(path, expected):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                assert proc.poll() is None
+                if path.is_file() and expected in path.read_text(encoding="utf-8"):
+                    return
+                time.sleep(.05)
+            raise TimeoutError(f"{path}: expected {expected}")
+
+        try:
+            for path in (main_css, back_css, nested_css, outside_css):
+                wait_css(path, "red")
+            time.sleep(.5)
+            before = main_css.stat().st_mtime_ns
+            ignored.write_text(".ignored {color: blue;}")
+            (archive / "deep").mkdir()
+            (archive / "deep" / "ignored.scss").write_text("invalid Sass")
+            future.mkdir()
+            (future / "ignored.scss").write_text("invalid Sass")
+            time.sleep(1.3)
+            assert main_css.stat().st_mtime_ns == before, "Excluded folder triggered compilation"
+            # Verify directory-prefix matching does not exclude a sibling.
+            active = back / "archive-active"
+            active.mkdir()
+            (active / "extra.scss").write_text(".extra {}")
+            deadline = time.monotonic() + 20
+            while main_css.stat().st_mtime_ns == before:
+                assert proc.poll() is None
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Non-excluded sibling not observed")
+                time.sleep(.05)
+            time.sleep(.5)
+            # A direct edit of the backend entry must rebuild even when the
+            # explicitly configured watch directory only covers the frontend.
+            admin.write_text('@use "parts/color"; .backend { color: color.$color; padding: 3px; }')
+            wait_css(back_css, "3px")
+            time.sleep(.5)
+            # Atomic replacement, including a nested partial imported by Sass.
+            temporary = partial.with_suffix(".tmp")
+            temporary.write_text("$color: rebeccapurple;")
+            temporary.replace(partial)
+            wait_css(back_css, "rebeccapurple")
+            time.sleep(.5)
+            outside.write_text(".outside { color: chartreuse; }")
+            wait_css(outside_css, "chartreuse")
+            time.sleep(.5)
+            nested.write_text(".nested { color: goldenrod; }")
+            wait_css(nested_css, "goldenrod")
+            time.sleep(.5)
+            last_build = outside_css.stat().st_mtime_ns
+            if extra == "shared":
+                palette.write_text("$color: dodgerblue;")
+                wait_css(main_css, "dodgerblue")
+            else:
+                main.write_text(".front { color: dodgerblue; }")
+                wait_css(main_css, "dodgerblue")
+            # The selected CSS may be the first file emitted by a multi-target
+            # build. Wait until the final target is published before shutting
+            # down; on Windows the Sass child holds the project directory open.
+            deadline = time.monotonic() + 20
+            while outside_css.stat().st_mtime_ns == last_build:
+                assert proc.poll() is None
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Final SCSS target was not rebuilt")
+                time.sleep(.05)
+            time.sleep(.35)
+            print("SCSS input trees OK:", repr(extra))
+        except Exception:
+            print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
+            raise
+        finally:
+            if sys.platform == "win32" and proc.poll() is None:
+                # Ask the watcher to exit normally, releasing QFileSystemWatcher
+                # handles before TemporaryDirectory removes the project.
+                try:
+                    subprocess.run([*cmd, "--stop"], timeout=5, check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    proc.wait(timeout=8)
+                except (subprocess.SubprocessError, OSError):
+                    proc.terminate()
+                    proc.wait(timeout=8)
+            elif proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=8)
+
+
+for watch in ("www/assets/scss", "shared", "", None):
+    scss_trees(watch)

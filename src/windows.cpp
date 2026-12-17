@@ -78,6 +78,7 @@ struct Project {
     QString directory;
     QString name;
     QString watch;
+    LiveSettings scssFilter;
     QString style;
     QString processor;
     QString autoprefixerOptions;
@@ -284,12 +285,35 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         error = "Настрой сборку SCSS, JavaScript, изображения или встроенный HTTP-сервер.";
         return false;
     }
-    if (json_object_object_length(entries) || (!staticSite && field("watch"))) {
-        const QString watch = stringValue(field("watch"));
+    if (field("watch") && !json_object_is_type(field("watch"), json_type_string)) {
+        error = "watch должен содержать путь к дополнительной папке SCSS.";
+        return false;
+    }
+    const QString watch = stringValue(field("watch"));
+    if (!watch.isEmpty() && json_object_object_length(entries)) {
         data.watch = QFileInfo(absolutePath(data.directory, watch)).canonicalFilePath();
-        if (watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
+        if (data.watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
             error = "Папка SCSS из поля watch не найдена.";
             return false;
+        }
+    }
+    json_object *excluded = nullptr;
+    if (json_object_object_get_ex(config.get(), "scssExclude", &excluded)) {
+        if (!json_object_is_type(excluded, json_type_array)) {
+            error = "scssExclude должен быть списком папок.";
+            return false;
+        }
+        for (size_t i = 0; i < json_object_array_length(excluded); ++i) {
+            const QString input = stringValue(json_object_array_get_idx(excluded, i));
+            if (input.isEmpty() || input.contains(QChar::Null)) {
+                error = "scssExclude должен содержать непустые пути к папкам.";
+                return false;
+            }
+            const QString folder = absolutePath(data.directory, input);
+            data.scssFilter.excluded.append(folder);
+            const QString canonical = QFileInfo(folder).canonicalFilePath();
+            if (!canonical.isEmpty())
+                data.scssFilter.excluded.append(canonical);
         }
     }
     QSet<QString> outputs;
@@ -1055,6 +1079,37 @@ private:
         }
     }
 
+    QStringList scssRoots() const
+    {
+        QStringList roots;
+        const auto add = [&roots](QString path) {
+            // Canonicalize roots and recover when a source folder is recreated.
+            while (!QFileInfo(path).isDir()) {
+                const auto above = QDir::cleanPath(QDir(path).absoluteFilePath(".."));
+                if (above == path || QDir(above).isRoot())
+                    return; // Do not scan a whole drive because of a missing folder.
+                path = above;
+            }
+            path = QFileInfo(path).canonicalFilePath();
+            if (path.isEmpty())
+                return;
+            for (qsizetype i = 0; i < roots.size();) {
+                if (under(path, roots[i]))
+                    return;
+                if (under(roots[i], path))
+                    roots.removeAt(i);
+                else
+                    ++i;
+            }
+            roots.append(path);
+        };
+        if (!project.watch.isEmpty())
+            add(project.watch);
+        for (const auto &target : project.targets)
+            add(QFileInfo(target.input).absolutePath());
+        return roots;
+    }
+
     void checkChanges(bool ownBuild, bool initialize = false)
     {
         if (!running)
@@ -1067,10 +1122,11 @@ private:
             snapshot.insert(path, {entry.size(), entry.lastModified()});
         };
         if (!project.targets.isEmpty()) {
-            scanTree(project.watch, nullptr, directories, [&](const QFileInfo &entry) {
-                if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
-                    add(scss, entry);
-            });
+            for (const auto &root : scssRoots())
+                scanTree(root, &project.scssFilter, directories, [&](const QFileInfo &entry) {
+                    if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
+                        add(scss, entry);
+                });
         }
         if (preview) {
             scanTree(project.live.root, &project.live, directories, [&](const QFileInfo &entry) {
