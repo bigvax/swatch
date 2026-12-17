@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 24
       - name: Compile Windows executables and assemble portable tree
@@ -50,12 +50,12 @@ jobs:
           version=$(head -n1 doc/README.md | cut -d" " -f3)
           cd dist
           zip -qr "swatch-$version-win-x64.zip" Swatch
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: Swatch-portable
           path: dist/*.zip
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: Qt-test
           path: build/windows/tests/*.exe
@@ -64,12 +64,12 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: Swatch-portable
           path: dist
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: Qt-test
           path: tests/bin
@@ -92,7 +92,7 @@ jobs:
             if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $target).Hash) { throw $target }
           }
           Get-FileHash dist/*.zip,dist/*.exe | Format-List
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: Swatch-install
           path: dist/*-setup.exe
