@@ -913,7 +913,7 @@ private:
             auto *exportButton = new QPushButton(breezeIcon("document-save"), "Экспорт настроек…");
             exportButton->setToolTip("Сохранить текущие настройки, включая несохранённые правки и команды, в отдельный файл JSON.");
             auto *actions = new QHBoxLayout;
-            auto *importButton = new QPushButton(breezeIcon("document-open"), "Импорт настроек…");
+            auto *importButton = new QPushButton(breezeIcon("document-import"), "Импорт настроек…");
             importButton->setToolTip("Загрузить настройки из JSON в редактор без сохранения.");
             actions->addWidget(exportButton);
             actions->addWidget(importButton);
@@ -1278,7 +1278,7 @@ private:
         browsers->setMaximumHeight(60);
         autoBrowsers->setMaximumHeight(60);
         addJavaScript(postPage->addSection("JavaScript", 0), member(config, "javascript"));
-        addImages(page(tabs, "Изображения", "folder-open"), config);
+        addImages(page(tabs, "Изображения", "folder-pictures"), config);
         addTasks(postPage->addSection("Задачи сборки", 1), member(config, "tasks"));
 
         auto *hint = new QLabel(creating ? "После создания проект появится в списке Swatch."
