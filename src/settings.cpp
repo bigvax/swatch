@@ -2752,6 +2752,87 @@ void newProject()
         QMessageBox::information(nullptr, wizard.windowTitle(), "Проект создан и добавлен в список Swatch.");
 }
 
+#ifdef Q_OS_LINUX
+void projectsWindow()
+{
+    QDialog dialog;
+    dialog.setWindowTitle("Swatch");
+    dialog.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
+    dialog.resize(560, 300);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel("Проекты Swatch"));
+    auto *projects = new QListWidget;
+    layout->addWidget(projects, 1);
+    const auto registered = projectSamples();
+    for (auto it = registered.cbegin(); it != registered.cend(); ++it) {
+        const auto path = it.value();
+        if (!QFileInfo(path).isFile())
+            continue;
+        auto *item = new QListWidgetItem(it.key(), projects);
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(QDir::toNativeSeparators(path));
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
+    auto *start = buttons->addButton("Запустить", QDialogButtonBox::ActionRole);
+    start->setIcon(breezeIcon("media-playback-playing"));
+    auto *settings = buttons->addButton("Настройки…", QDialogButtonBox::ActionRole);
+    settings->setIcon(breezeIcon("configure"));
+    auto *create = buttons->addButton("Новый проект…", QDialogButtonBox::ActionRole);
+    create->setIcon(breezeIcon("folder-new"));
+    layout->addWidget(buttons);
+    auto update = [=] {
+        start->setEnabled(projects->currentItem() != nullptr);
+        settings->setEnabled(projects->currentItem() != nullptr);
+    };
+    QObject::connect(projects, &QListWidget::currentItemChanged, &dialog, update);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(create, &QPushButton::clicked, &dialog, [&] {
+        dialog.hide();
+        newProject();
+        dialog.accept();
+    });
+    QObject::connect(settings, &QPushButton::clicked, &dialog, [&] {
+        auto *item = projects->currentItem();
+        if (!item) return;
+        if (QProcess::startDetached(applicationFile("swatch-settings"),
+                                    {item->data(Qt::UserRole).toString(), item->text()}))
+            dialog.accept();
+        else
+            QMessageBox::warning(&dialog, "Swatch", "Не удалось открыть настройки.");
+    });
+    QObject::connect(start, &QPushButton::clicked, &dialog, [&] {
+        auto *item = projects->currentItem();
+        if (!item) return;
+        QProcess process;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("SWATCH_SERVICE_PROJECT", item->text());
+        process.setProcessEnvironment(environment);
+        process.start(applicationFile("swatch"), {"--start", "--config", item->data(Qt::UserRole).toString()});
+        if (process.waitForFinished(30000) && process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0) {
+            dialog.accept();
+            return;
+        }
+        if (process.state() != QProcess::NotRunning) {
+            process.kill();
+            process.waitForFinished();
+        }
+        const auto error = QString::fromUtf8(process.readAllStandardError()).trimmed();
+        QMessageBox warning(QMessageBox::Warning, "Swatch",
+                            error.isEmpty() ? "Не удалось запустить проект." : error,
+                            QMessageBox::Ok, &dialog);
+        warning.setTextFormat(Qt::PlainText);
+        warning.exec();
+    });
+    if (projects->count())
+        projects->setCurrentRow(0);
+    else
+        layout->insertWidget(1, new QLabel("Нет зарегистрированных проектов. Создай новый проект."));
+    update();
+    dialog.exec();
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -2789,6 +2870,13 @@ int main(int argc, char **argv)
         showSettingsHelp(nullptr, {});
         return 0;
     }
+#ifdef Q_OS_LINUX
+    if (arguments.size() == 2 && arguments[1] == "--projects") {
+        app.setDesktopFileName("swatch-site");
+        projectsWindow();
+        return 0;
+    }
+#endif
     const bool creating = arguments.size() == 2 && arguments[1] == "--new-project";
     const bool fromTray = arguments.size() == 4 && arguments[3] == "--from-tray";
     if (!creating && arguments.size() != 3 && !fromTray)
