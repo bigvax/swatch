@@ -176,19 +176,41 @@ def scss_trees(extra):
             nested.write_text(".nested { color: goldenrod; }")
             wait_css(nested_css, "goldenrod")
             time.sleep(.5)
+            last_build = outside_css.stat().st_mtime_ns
             if extra == "shared":
                 palette.write_text("$color: dodgerblue;")
                 wait_css(main_css, "dodgerblue")
             else:
                 main.write_text(".front { color: dodgerblue; }")
                 wait_css(main_css, "dodgerblue")
+            # The selected CSS may be the first file emitted by a multi-target
+            # build. Wait until the final target is published before shutting
+            # down; on Windows the Sass child holds the project directory open.
+            deadline = time.monotonic() + 20
+            while outside_css.stat().st_mtime_ns == last_build:
+                assert proc.poll() is None
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Final SCSS target was not rebuilt")
+                time.sleep(.05)
+            time.sleep(.35)
             print("SCSS input trees OK:", repr(extra))
         except Exception:
             print(log.read_text(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise
         finally:
-            proc.terminate()
-            proc.wait(timeout=8)
+            if sys.platform == "win32" and proc.poll() is None:
+                # Ask the watcher to exit normally, releasing QFileSystemWatcher
+                # handles before TemporaryDirectory removes the project.
+                try:
+                    subprocess.run([*cmd, "--stop"], timeout=5, check=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    proc.wait(timeout=8)
+                except (subprocess.SubprocessError, OSError):
+                    proc.terminate()
+                    proc.wait(timeout=8)
+            elif proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=8)
 
 
 for watch in ("www/assets/scss", "shared", "", None):
