@@ -1,0 +1,2 @@
+# Keep SVG resources byte-identical on Linux and Windows.
+*.svg text eol=lf
