@@ -78,6 +78,8 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 Полная справка — `./build/swatch --help` или `./build/swatch -h`.
 Версия запущенного Swatch — `./build/swatch --version` или `./build/swatch -v`.
 
+Папки всех исходных файлов из `targets` и их подкаталоги наблюдаются автоматически, в том числе при нескольких независимых деревьях SCSS. Необязательное поле `watch` добавляет ещё одну папку для общих зависимостей; его можно оставить пустым или не указывать. Пересекающиеся деревья наблюдаются один раз. Это работает в Linux и Windows.
+
 Используются поля `name`, `watch`, `targets`, `style`, `sourceMap`,
 `silenceDeprecations` и `notifications` из существующей конфигурации.
 Поддерживаются комментарии в JSON. В Linux системные уведомления отправляются

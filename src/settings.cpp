@@ -906,6 +906,9 @@ public:
             connect(exportButton, &QPushButton::clicked, this, [this] { save(false, true); });
         }
         watch = directoryField(build, "Папка SCSS", stringValue(member(config, "watch")));
+        watch->setPlaceholderText("Автоматически по входным файлам");
+        watch->setToolTip("Необязательная дополнительная папка для общих SCSS-зависимостей. "
+                          "Папки всех исходных SCSS из таблицы и их подкаталоги наблюдаются автоматически.");
 
         targets = new QTableWidget(0, 2);
         targets->setHorizontalHeaderLabels({"Исходный SCSS", "Готовый CSS"});

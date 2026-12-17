@@ -284,10 +284,14 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         error = "Настрой сборку SCSS, JavaScript, изображения или встроенный HTTP-сервер.";
         return false;
     }
-    if (json_object_object_length(entries) || (!staticSite && field("watch"))) {
-        const QString watch = stringValue(field("watch"));
+    if (field("watch") && !json_object_is_type(field("watch"), json_type_string)) {
+        error = "watch должен содержать путь к дополнительной папке SCSS.";
+        return false;
+    }
+    const QString watch = stringValue(field("watch"));
+    if (!watch.isEmpty() && json_object_object_length(entries)) {
         data.watch = QFileInfo(absolutePath(data.directory, watch)).canonicalFilePath();
-        if (watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
+        if (data.watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
             error = "Папка SCSS из поля watch не найдена.";
             return false;
         }
@@ -1055,6 +1059,37 @@ private:
         }
     }
 
+    QStringList scssRoots() const
+    {
+        QStringList roots;
+        const auto add = [&roots](QString path) {
+            // Canonicalize roots and recover when a source folder is recreated.
+            while (!QFileInfo(path).isDir()) {
+                const auto above = QDir::cleanPath(QDir(path).absoluteFilePath(".."));
+                if (above == path || QDir(above).isRoot())
+                    return; // Do not scan a whole drive because of a missing folder.
+                path = above;
+            }
+            path = QFileInfo(path).canonicalFilePath();
+            if (path.isEmpty())
+                return;
+            for (qsizetype i = 0; i < roots.size();) {
+                if (under(path, roots[i]))
+                    return;
+                if (under(roots[i], path))
+                    roots.removeAt(i);
+                else
+                    ++i;
+            }
+            roots.append(path);
+        };
+        if (!project.watch.isEmpty())
+            add(project.watch);
+        for (const auto &target : project.targets)
+            add(QFileInfo(target.input).absolutePath());
+        return roots;
+    }
+
     void checkChanges(bool ownBuild, bool initialize = false)
     {
         if (!running)
@@ -1067,10 +1102,11 @@ private:
             snapshot.insert(path, {entry.size(), entry.lastModified()});
         };
         if (!project.targets.isEmpty()) {
-            scanTree(project.watch, nullptr, directories, [&](const QFileInfo &entry) {
-                if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
-                    add(scss, entry);
-            });
+            for (const auto &root : scssRoots())
+                scanTree(root, nullptr, directories, [&](const QFileInfo &entry) {
+                    if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
+                        add(scss, entry);
+                });
         }
         if (preview) {
             scanTree(project.live.root, &project.live, directories, [&](const QFileInfo &entry) {
