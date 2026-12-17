@@ -9,7 +9,7 @@ swatch_files=(
     icons/icon.{svg,png} icons/{swatch-log,swatch-settings}.{svg,png} icons/swatch-s.svg icons/about.svg
     icons/breeze/{16,22}/{application-exit,code-context,configure,dialog-cancel,document-open,document-properties,document-save,edit-clear-history,edit-copy,edit-delete,edit-select-all,edit-select-none,external-link-symbolic,folder-new,folder-open,format-indent-more,globe,go-bottom,go-next,help-about,link,list-add,media-playback-playing,media-playback-stopped,paint-none,view-filter,view-list-text,view-refresh,window-close}.svg
     icons/breeze/22/{data-error,data-information,data-success}.svg
-    install.sh install-common.sh
+    install.sh install-common.sh swatch.desktop
     doc/help.md doc/help-{0..10}.png
     doc/README.md doc/CHANGELOG.md doc/dart-sass-LICENSE.txt doc/json-c-LICENSE.txt
     doc/libevent-LICENSE.txt doc/lightningcss-NOTICES.txt doc/qrcodegen-LICENSE.txt

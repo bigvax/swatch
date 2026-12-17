@@ -1,8 +1,8 @@
-# Swatch 0.3.35
+# Swatch 0.3.36
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.35](https://github.com/bigvax/swatch/releases/tag/v0.3.35) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.36](https://github.com/bigvax/swatch/releases/tag/v0.3.36) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -19,8 +19,8 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.35/swatch-0.3.35-win-x64-setup.exe).
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.35/swatch-0.3.35-win-x64.zip).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.36/swatch-0.3.36-win-x64-setup.exe).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.36/swatch-0.3.36-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -125,7 +125,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.35-1_amd64.deb
+sudo apt install ./swatch-site_0.3.36-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -144,6 +144,8 @@ sudo apt install ./swatch-site_0.3.35-1_amd64.deb
 
 Для удаления пакета выполни `sudo apt remove swatch-site`. Проектные
 файлы, пользовательские настройки и журналы остаются на месте.
+
+Пункт «Swatch» появляется в разделе «Разработка» меню KDE Plasma (и соответствующем разделе других рабочих столов). Открой его, чтобы выбрать проект, запустить наблюдение, открыть настройки или создать новый проект. При удалении пакета пункт меню удаляется.
 
 Для сборки выполни `make deb` в корне проекта. Архив появится в `dist/`.
 Для упаковки нужен `dpkg-deb` из пакета `dpkg`. Сборка выполняется
@@ -164,7 +166,7 @@ swatch --help
 `~/.local/bin/`. Если этого каталога ещё нет в `PATH`, используй
 `~/.local/bin/swatch` или добавь каталог в `PATH`. Для другого места
 установки передай `./install.sh --prefix /абсолютный/путь`. Запуск без
-аргументов равнозначен `--install` (`-i`).
+аргументов равнозначен `--install` (`-i`). Установщик также создаёт пункт меню в `share/applications` выбранного префикса (обычно `~/.local/share/applications`). Для нестандартных префиксов этот каталог должен быть доступен окружению через XDG. Пункт меню удаляется при `--remove` и `--purge`.
 
 Повторный запуск установщика обновляет Swatch. После обновления
 перезапусти запущенный проект, например `swatch --restart demo`.
