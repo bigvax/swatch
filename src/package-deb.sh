@@ -25,7 +25,7 @@ swatch_read_modules build
     die 'Подготовь модули и Node.js командой make linux-autoprefixer-runtime.'
 for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     case $path in
-        install-common.sh|install.sh) ;;
+        install-common.sh|install.sh|swatch.desktop) ;;
         LICENSE|doc/*) install -D -m 0644 "$path" "$docs/${path#doc/}" ;;
         swatch|swatch-log|swatch-settings|dart-sass/sass|dart-sass/src/dart|autoprefixer/node|autoprefixer/node_modules/@esbuild/*/bin/esbuild)
             install -D -m 0755 "build/$path" "$runtime/$path" ;;
@@ -33,6 +33,9 @@ for path in "${swatch_files[@]}" "${swatch_modules[@]}"; do
     esac
 done
 ln -s "../lib/$package/swatch" "$tree/usr/bin/swatch"
+
+install -D -m 0644 src/swatch.desktop "$tree/usr/share/applications/swatch-site.desktop"
+install -D -m 0644 build/icons/icon.svg "$tree/usr/share/icons/hicolor/scalable/apps/swatch-site.svg"
 
 size=$(du -sk "$tree/usr" | cut -f1)
 # A distro build may link json-c and libevent dynamically.
