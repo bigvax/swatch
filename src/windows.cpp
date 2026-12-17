@@ -2,6 +2,7 @@
 #include "breeze_icons.h"
 #include "settings_json.h"
 #include "project_log.h"
+#include "project_picker.h"
 #include "update_schedule.h"
 #include "settings_protocol.h"
 #include "php_log_watch.h"
@@ -22,7 +23,11 @@ extern "C" {
 #include <QFileInfo>
 #include <QFileSystemWatcher>
 #include <QIcon>
-#include <QInputDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
@@ -683,25 +688,43 @@ bool initProject(const QString &alias, const QString &directory, const QString &
 QString chooseProject()
 {
     for (;;) {
-        QStringList names;
-        const auto entries = registry();
-        if (json_object_is_type(entries.get(), json_type_object)) {
-            json_object_object_foreach(entries.get(), key, value) {
-                if (json_object_is_type(value, json_type_string))
-                    names << QString::fromUtf8(key);
-            }
-        }
-        const QString create = "Создать проект…";
-        names.sort(Qt::CaseInsensitive);
-        names.prepend(create);
-        bool accepted = false;
-        const QString chosen = QInputDialog::getItem(nullptr, "Swatch", "Проект", names, names.size() > 1 ? 1 : 0,
-                                                      false, &accepted);
-        if (!accepted)
+        QDialog dialog;
+        dialog.setWindowTitle("Swatch");
+        dialog.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
+        dialog.resize(640, 320);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QLabel("Проекты Swatch"));
+        auto *projects = new QTreeWidget;
+        layout->addWidget(projects, 1);
+        populateProjectPicker(projects, projectSamples(), false);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Cancel)->setText("Закрыть");
+        auto *start = buttons->addButton("Запустить", QDialogButtonBox::AcceptRole);
+        start->setIcon(breezeIcon("media-playback-playing"));
+        auto *create = buttons->addButton("Новый проект…", QDialogButtonBox::ActionRole);
+        create->setIcon(breezeIcon("folder-new"));
+        layout->addWidget(buttons);
+        auto update = [=] { start->setEnabled(projects->currentItem() != nullptr); };
+        QObject::connect(projects, &QTreeWidget::currentItemChanged, &dialog, update);
+        QObject::connect(projects, &QTreeWidget::itemDoubleClicked, start, &QPushButton::click);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        bool creating = false;
+        QObject::connect(create, &QPushButton::clicked, &dialog, [&] {
+            creating = true;
+            dialog.accept();
+        });
+        if (!projects->topLevelItemCount())
+            layout->insertWidget(1, new QLabel("Нет зарегистрированных проектов. Создай новый проект."));
+        update();
+        if (dialog.exec() != QDialog::Accepted)
             return {};
-        if (chosen != create)
-            return chosen;
-        QProcess::execute(applicationFile("swatch-settings"), {"--new-project"});
+        if (creating) {
+            QProcess::execute(applicationFile("swatch-settings"), {"--new-project"});
+            continue;
+        }
+        auto *item = projects->currentItem();
+        return item ? item->data(0, ProjectAliasRole).toString() : QString();
     }
 }
 

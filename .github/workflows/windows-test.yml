@@ -92,6 +92,18 @@ jobs:
             $target = $_.FullName.Replace((Resolve-Path dist/Swatch).Path,'C:\TestSwatch')
             if ((Get-FileHash $_.FullName).Hash -ne (Get-FileHash $target).Hash) { throw $target }
           }
+          $links = @(
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Swatch.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Swatch.lnk')
+          )
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($link in $links) {
+            if (!(Test-Path -LiteralPath $link)) { throw "Shortcut missing: $link" }
+            $shortcut = $shell.CreateShortcut($link)
+            if ($shortcut.TargetPath -ne 'C:\TestSwatch\Swatch-Tray.exe' -or
+                $shortcut.WorkingDirectory -ne 'C:\TestSwatch') { throw "Shortcut target: $link" }
+          }
+          Write-Host 'Start menu and default desktop shortcut OK'
           Get-FileHash dist/*.zip,dist/*.exe | Format-List
       - uses: actions/upload-artifact@v7.0.2
         with:
@@ -238,3 +250,15 @@ jobs:
             if (!$backend.HasExited) { Stop-Process -Id $backend.Id -Force }
             if (!$server.HasExited) { Stop-Process -Id $server.Id -Force; $server.WaitForExit() }
           }
+      - name: Check shortcut removal and optional desktop icon
+        shell: pwsh
+        run: |
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Swatch.lnk'
+          $desktop = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Swatch.lnk'
+          $p = Start-Process 'C:\TestSwatch\unins000.exe' -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if ($p.ExitCode -or (Test-Path $menu) -or (Test-Path $desktop)) { throw 'Uninstall shortcut cleanup failed' }
+          $p = Start-Process ".\dist\swatch-$env:SWATCH_VERSION-win-x64-setup.exe" -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=C:\TestSwatch /TASKS=""'
+          if ($p.ExitCode -or !(Test-Path $menu) -or (Test-Path $desktop)) { throw 'Desktop shortcut opt-out failed' }
+          $p = Start-Process 'C:\TestSwatch\unins000.exe' -Wait -PassThru -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if ($p.ExitCode -or (Test-Path $menu)) { throw 'Uninstall Start menu shortcut failed' }
+          Write-Host 'Shortcut opt-out and uninstall OK'

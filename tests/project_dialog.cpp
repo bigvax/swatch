@@ -42,6 +42,43 @@ int main(int argc, char **argv)
     const auto data = QByteArray(R"({"name":"lol","watch":"src","targets":{"src/site.scss":"css/site.css"},"description":"Original","liveReload":{"proxy":"http://lol","port":8088,"watch":".","extensions":[".css"],"lan":true,"cssMode":"styles"},"logMaxRows":900,"extra":123,"tasks":{"hello":{"command":["echo","ok"]}}})").replace("src/site.scss", root.filePath("lol/src/site.scss").toUtf8());
     putFile(source, data);
     putFile(registry, "{\"lol\":\"" + root.filePath("lol").toUtf8() + "\"}");
+    // The picker reads current names/descriptions, not the registry alias.
+    // Duplicate names stay distinct; incomplete or invalid metadata falls back.
+    const auto displayConfig = root.filePath("Первый/swatch.json");
+    putFile(displayConfig, R"({"name":"Lands of Lore","description":"Русское описание <сайта>"})");
+    const auto duplicateConfig = root.filePath("Второй/swatch.json");
+    putFile(duplicateConfig, R"({"name":"Lands of Lore"})");
+    const auto invalidConfig = root.filePath("broken.json");
+    putFile(invalidConfig, "{broken");
+    QTreeWidget picker;
+    populateProjectPicker(&picker, projectSamples());
+    check(picker.topLevelItemCount() == 1 && picker.topLevelItem(0)->text(1) == "Original", "picker registry");
+    populateProjectPicker(&picker, {{"lol", source}, {"alias1", displayConfig},
+                                   {"alias2", duplicateConfig}, {"fallback", invalidConfig},
+                                   {"missing", root.filePath("missing.json")}});
+    check(picker.topLevelItemCount() == 4 && picker.columnCount() == 2, "picker rows and columns");
+    QMap<QString, QTreeWidgetItem *> byAlias;
+    for (int i = 0; i < picker.topLevelItemCount(); ++i) {
+        auto *item = picker.topLevelItem(i);
+        byAlias.insert(item->data(0, ProjectAliasRole).toString(), item);
+    }
+    check(byAlias["lol"] && byAlias["lol"]->text(0) == "lol" && byAlias["lol"]->text(1) == "Original", "picker existing metadata");
+    check(byAlias["alias1"] && byAlias["alias1"]->text(0) == "Lands of Lore" &&
+          byAlias["alias1"]->text(1) == "Русское описание <сайта>" &&
+          byAlias["alias1"]->data(0, ProjectConfigRole).toString() == displayConfig, "picker name description and config");
+    check(byAlias["alias2"] && byAlias["alias2"]->text(0) == "Lands of Lore" &&
+          byAlias["alias2"]->text(1).isEmpty() &&
+          byAlias["alias2"]->data(0, ProjectConfigRole).toString() == duplicateConfig, "picker duplicate names");
+    check(byAlias["fallback"] && byAlias["fallback"]->text(0) == "fallback" &&
+          byAlias["fallback"]->text(1).isEmpty(), "picker invalid metadata fallback");
+    check(picker.currentItem(), "picker initial selection");
+    // Remove the fixture files so that the existing wizard tests can create
+    // new projects in these same folders.
+    check(QFile::remove(displayConfig) && QFile::remove(duplicateConfig), "picker fixture cleanup");
+    if (app.arguments().contains("--picker-only")) {
+        qInfo("Project picker OK");
+        return 0;
+    }
     auto cfg = parseConfig(data);
     QString error;
     check(!writeTemplate(source, source, "bad", error), "protect project");
