@@ -62,8 +62,8 @@ inline bool makePortable(json_object *cfg, const QDir &base, QString &error)
         if (json_object_is_type(item, json_type_string))
             put(obj, key, relative(stringValue(item)));
     };
-    auto paths = [&](json_object *obj) {
-        auto *list = member(obj, "watch");
+    auto paths = [&](json_object *obj, const char *key = "watch") {
+        auto *list = member(obj, key);
         if (json_object_is_type(list, json_type_array)) {
             for (size_t i = 0; i < json_object_array_length(list); ++i) {
                 auto *entry = json_object_array_get_idx(list, i);
@@ -81,6 +81,7 @@ inline bool makePortable(json_object *cfg, const QDir &base, QString &error)
     field(js, "entry");
     field(js, "output");
     paths(js);
+    paths(cfg, "scssExclude");
     for (const auto *section : {"images", "disabledImages"}) {
         field(member(cfg, section), "input");
         field(member(cfg, section), "output");

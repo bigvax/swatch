@@ -968,7 +968,30 @@ static void watcher_close(struct watcher *watcher)
     *watcher = (struct watcher){.fd = -1};
 }
 
-static bool watch_trees(struct watcher *watcher, char *const *paths, const struct live_settings *live, const struct build_tasks *tasks)
+static bool scss_excluded(const GPtrArray *excluded, const char *path)
+{
+    for (guint i = 0; excluded && i < excluded->len; ++i)
+        if (under(path, g_ptr_array_index(excluded, i)))
+            return true;
+    return false;
+}
+
+static GPtrArray *scss_exclusions(json_object *config, const char *base)
+{
+    GPtrArray *excluded = g_ptr_array_new_with_free_func(free);
+    json_object *list = member(config, "scssExclude");
+    for (size_t i = 0; list && i < json_object_array_length(list); ++i) {
+        const char *input = json_object_get_string(json_object_array_get_idx(list, i));
+        char *path = absolute_path(base, input);
+        char *resolved = realpath(path, NULL);
+        g_ptr_array_add(excluded, path);
+        if (resolved)
+            g_ptr_array_add(excluded, resolved);
+    }
+    return excluded;
+}
+
+static bool watch_trees(struct watcher *watcher, char *const *paths, const struct live_settings *live, const struct build_tasks *tasks, const GPtrArray *excluded)
 {
     watcher_close(watcher);
     watcher->fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
@@ -980,6 +1003,10 @@ static bool watch_trees(struct watcher *watcher, char *const *paths, const struc
     FTSENT *entry;
     int error = 0;
     while ((errno = 0, entry = fts_read(tree))) {
+        if (entry->fts_info == FTS_D && scss_excluded(excluded, entry->fts_path)) {
+            fts_set(tree, entry, FTS_SKIP);
+            continue;
+        }
         if (entry->fts_info == FTS_D && entry->fts_level > 0 &&
             (!strncmp(entry->fts_name, STAGING_PREFIX, sizeof STAGING_PREFIX - 1) ||
              (live && ignored_path(live, entry->fts_path)) ||
@@ -1032,7 +1059,7 @@ static bool watch_trees(struct watcher *watcher, char *const *paths, const struc
 static bool watch_tree(struct watcher *watcher, char *directory, const struct live_settings *live, const struct build_tasks *tasks)
 {
     char *paths[] = {directory, NULL};
-    return watch_trees(watcher, paths, live, tasks);
+    return watch_trees(watcher, paths, live, tasks, NULL);
 }
 
 // Canonicalize each root, and keep only the outermost overlapping trees.
@@ -1069,7 +1096,7 @@ static void add_scss_root(GPtrArray *roots, const char *directory)
     g_ptr_array_add(roots, resolved);
 }
 
-static bool watch_scss(struct watcher *watcher, json_object *config, const char *directory, bool initial)
+static bool watch_scss(struct watcher *watcher, json_object *config, const char *directory, bool initial, const GPtrArray *excluded)
 {
     g_autoptr(GPtrArray) roots = g_ptr_array_new_with_free_func(free);
     if (directory)
@@ -1087,11 +1114,11 @@ static bool watch_scss(struct watcher *watcher, json_object *config, const char 
         for (guint i = 0; i < roots->len; i++)
             printf("Слежу за SCSS в %s\n", (const char *)g_ptr_array_index(roots, i));
     g_ptr_array_add(roots, NULL);
-    return watch_trees(watcher, (char *const *)roots->pdata, NULL, NULL);
+    return watch_trees(watcher, (char *const *)roots->pdata, NULL, NULL, excluded);
 }
 
 static bool handle_events(struct watcher *watcher, const struct live_settings *live, bool own_build,
-                          bool *refresh, bool *pending, GHashTable *changes, struct build_tasks *tasks)
+                          bool *refresh, bool *pending, GHashTable *changes, struct build_tasks *tasks, const GPtrArray *excluded)
 {
     _Alignas(struct inotify_event) char buffer[65536];
     ssize_t size;
@@ -1115,7 +1142,7 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
             if (event->wd < 0 || (size_t)event->wd >= watcher->capacity || !watcher->paths[event->wd])
                 continue;
             char *path = join(watcher->paths[event->wd], event->name);
-            const bool relevant = !live || !ignored_path(live, path);
+            const bool relevant = (!live || !ignored_path(live, path)) && !scss_excluded(excluded, path);
             const bool changed = event->mask & (IN_CLOSE_WRITE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO);
             const bool scss = extension(path, ".scss");
             if (tasks) {
@@ -1142,11 +1169,11 @@ static bool handle_events(struct watcher *watcher, const struct live_settings *l
 }
 
 static bool process_events(struct watcher *watcher, char *root, const struct live_settings *live,
-                           bool own_build, long long *deadline, GHashTable *changes, json_object *scss_config)
+                           bool own_build, long long *deadline, GHashTable *changes, json_object *scss_config, const GPtrArray *excluded)
 {
     bool refresh = false, pending = false;
-    if (!handle_events(watcher, live, own_build, &refresh, &pending, changes, NULL) ||
-        (refresh && !(scss_config ? watch_scss(watcher, scss_config, root, false)
+    if (!handle_events(watcher, live, own_build, &refresh, &pending, changes, NULL, excluded) ||
+        (refresh && !(scss_config ? watch_scss(watcher, scss_config, root, false, excluded)
                                  : watch_tree(watcher, root, live, NULL)))) {
         fprintf(stderr, "Error: Ошибка наблюдения за %s: %s\n", scss_config ? "SCSS" : root, strerror(errno));
         return false;
@@ -1196,8 +1223,9 @@ static bool watch(json_object *config, char *directory, const char *project, str
     struct watcher scss = {.fd = -1}, pages = {.fd = -1}, task_files = {.fd = -1};
     g_autoptr(GHashTable) scss_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
     g_autoptr(GHashTable) page_changes = g_hash_table_new_full(g_str_hash, g_str_equal, free, NULL);
+    g_autoptr(GPtrArray) excluded = scss_exclusions(config, base);
     const bool watches_scss = json_object_object_length(member(config, "targets")) != 0;
-    if (watches_scss && !watch_scss(&scss, config, directory, true)) {
+    if (watches_scss && !watch_scss(&scss, config, directory, true, excluded)) {
         perror("SCSS");
         notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", true);
         watcher_close(&scss);
@@ -1230,7 +1258,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     bool ready_css = build(config, project, NULL, false);
     bool ok = true;
     long long scss_at = 0, pages_at = 0;
-    if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes, NULL))
+    if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes, NULL, NULL))
         ok = false;
     if (ok && reload_css && ready_css && !pages_at)
         live_notify(server, live_css_event(live->css_mode, true));
@@ -1268,17 +1296,17 @@ static bool watch(json_object *config, char *directory, const char *project, str
             if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT || *action == TRAY_APPLY_SETTINGS)
                 break;
         }
-        if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at, scss_changes, config)) {
+        if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at, scss_changes, config, excluded)) {
             ok = false;
             break;
         }
-        if ((descriptors[1].revents & POLLIN) && !process_events(&pages, live->root, live, false, &pages_at, page_changes, NULL)) {
+        if ((descriptors[1].revents & POLLIN) && !process_events(&pages, live->root, live, false, &pages_at, page_changes, NULL, NULL)) {
             ok = false;
             break;
         }
         if (descriptors[4].revents & (POLLIN | POLLERR | POLLHUP | POLLNVAL)) {
             bool refresh = false, pending = false;
-            if (!handle_events(&task_files, NULL, false, &refresh, &pending, NULL, tasks) ||
+            if (!handle_events(&task_files, NULL, false, &refresh, &pending, NULL, tasks, NULL) ||
                 (refresh && !watch_tree(&task_files, base, NULL, tasks))) {
                 fprintf(stderr, "Error: Наблюдение за задачами остановлено: %s\n", strerror(errno));
                 watcher_close(&task_files);
@@ -1308,7 +1336,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
             ready_css = build(config, project, &warnings, g_hash_table_size(scss_changes) > 0);
             if (!stopped)
                 log_file_changes(scss_changes, !ready_css ? "Error" : warnings ? "Warning" : "Ok", "Сборка SCSS");
-            if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes, NULL)) {
+            if (server && !process_events(&pages, live->root, live, true, &pages_at, page_changes, NULL, NULL)) {
                 ok = false;
                 break;
             }
@@ -1408,6 +1436,17 @@ static void validate(json_object *config)
     }
     if (member(config, "watch") && !string(config, "watch"))
         fail("watch должен содержать путь к дополнительной папке SCSS.");
+    json_object *excluded = member(config, "scssExclude");
+    if (json_object_object_get_ex(config, "scssExclude", &excluded)) {
+        if (!json_object_is_type(excluded, json_type_array))
+            fail("scssExclude должен быть списком папок.");
+        for (size_t i = 0; i < json_object_array_length(excluded); ++i) {
+            json_object *item = json_object_array_get_idx(excluded, i);
+            if (!json_object_is_type(item, json_type_string) || !json_object_get_string_len(item) ||
+                strlen(json_object_get_string(item)) != (size_t)json_object_get_string_len(item))
+                fail("scssExclude должен содержать непустые пути к папкам.");
+        }
+    }
 }
 
 static char *bundled_sass(void)

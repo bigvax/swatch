@@ -138,6 +138,17 @@ def scss_trees(extra):
                         })
         if extra is not None:
             settings["watch"] = extra
+        # Exclude an existing tree and a directory that will be created later.
+        # The similar prefix archive-active must still be observed.
+        archive = back / "archive"
+        archive.mkdir()
+        ignored = archive / "ignored.scss"
+        ignored.write_text(".ignored {color: red;}")
+        future = back / "future"
+        settings["scssExclude"] = [
+            archive.relative_to(project).as_posix(),
+            future.as_posix(),
+        ]
         config = root / "swatch.json"
         config.write_text(json.dumps(settings))
         cmd = [binary, "-c", config]
@@ -158,6 +169,25 @@ def scss_trees(extra):
         try:
             for path in (main_css, back_css, nested_css, outside_css):
                 wait_css(path, "red")
+            time.sleep(.5)
+            before = main_css.stat().st_mtime_ns
+            ignored.write_text(".ignored {color: blue;}")
+            (archive / "deep").mkdir()
+            (archive / "deep" / "ignored.scss").write_text("invalid Sass")
+            future.mkdir()
+            (future / "ignored.scss").write_text("invalid Sass")
+            time.sleep(1.3)
+            assert main_css.stat().st_mtime_ns == before, "Excluded folder triggered compilation"
+            # Verify directory-prefix matching does not exclude a sibling.
+            active = back / "archive-active"
+            active.mkdir()
+            (active / "extra.scss").write_text(".extra {}")
+            deadline = time.monotonic() + 20
+            while main_css.stat().st_mtime_ns == before:
+                assert proc.poll() is None
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Non-excluded sibling not observed")
+                time.sleep(.05)
             time.sleep(.5)
             # A direct edit of the backend entry must rebuild even when the
             # explicitly configured watch directory only covers the frontend.

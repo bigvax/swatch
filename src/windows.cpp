@@ -78,6 +78,7 @@ struct Project {
     QString directory;
     QString name;
     QString watch;
+    LiveSettings scssFilter;
     QString style;
     QString processor;
     QString autoprefixerOptions;
@@ -294,6 +295,25 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         if (data.watch.isEmpty() || !QFileInfo(data.watch).isDir()) {
             error = "Папка SCSS из поля watch не найдена.";
             return false;
+        }
+    }
+    json_object *excluded = nullptr;
+    if (json_object_object_get_ex(config.get(), "scssExclude", &excluded)) {
+        if (!json_object_is_type(excluded, json_type_array)) {
+            error = "scssExclude должен быть списком папок.";
+            return false;
+        }
+        for (size_t i = 0; i < json_object_array_length(excluded); ++i) {
+            const QString input = stringValue(json_object_array_get_idx(excluded, i));
+            if (input.isEmpty() || input.contains(QChar::Null)) {
+                error = "scssExclude должен содержать непустые пути к папкам.";
+                return false;
+            }
+            const QString folder = absolutePath(data.directory, input);
+            data.scssFilter.excluded.append(folder);
+            const QString canonical = QFileInfo(folder).canonicalFilePath();
+            if (!canonical.isEmpty())
+                data.scssFilter.excluded.append(canonical);
         }
     }
     QSet<QString> outputs;
@@ -1103,7 +1123,7 @@ private:
         };
         if (!project.targets.isEmpty()) {
             for (const auto &root : scssRoots())
-                scanTree(root, nullptr, directories, [&](const QFileInfo &entry) {
+                scanTree(root, &project.scssFilter, directories, [&](const QFileInfo &entry) {
                     if (entry.suffix().compare("scss", Qt::CaseInsensitive) == 0)
                         add(scss, entry);
                 });

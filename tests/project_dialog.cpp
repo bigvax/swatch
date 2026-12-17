@@ -70,6 +70,13 @@ int main(int argc, char **argv)
         if (group->title() == "Формат CSS") format = group;
     }
     check(scss && format && scss->geometry().right() < format->geometry().left(), "two columns");
+    auto *advancedPage = tabs->widget(2);
+    QStringList sections;
+    for (auto *group : advancedPage->findChildren<QGroupBox *>())
+        sections << group->title();
+    check(sections == QStringList{"Уведомления и трей", "Журнал ошибок PHP", "Журнал Swatch", "Предупреждения Sass"}, "advanced sections");
+    for (auto *field : scss->findChildren<QPlainTextEdit *>())
+        if (field->accessibleName() == "Исключённые папки SCSS") field->setPlainText("src/archive\nsrc/vendor");
     auto controls = format->findChildren<QComboBox *>();
     auto sizes = format->findChildren<QSpinBox *>();
     check(controls.size() == 2 && sizes.size() == 2, "format controls");
@@ -103,6 +110,7 @@ int main(int argc, char **argv)
           json_object_get_int(member(copy.get(), "cssIndentTabs")) == 3 &&
           json_object_get_boolean(member(copy.get(), "sourceMap")), "CSS format export");
     check(readSettingsFile(source, error) == data, "unchanged");
+    check(listText(member(copy.get(), "scssExclude")) == "src/archive\nsrc/vendor", "SCSS exclusions export");
     for (int mode : {1, 2}) {
         const auto alias = QString(mode == 1 ? "Первый" : "Второй");
         const auto folder = root.filePath(alias);
@@ -144,6 +152,58 @@ int main(int argc, char **argv)
         check(stringValue(member(obj,"description")) == (mode == 1 ? "Original" : "Edited"), "source");
     }
     check(readSettingsFile(source, error) == data, "source unchanged");
+    // Existing-project import stages the entire template, retains the project
+    // identity, and only writes on explicit save.
+    putFile(root.filePath("lol/src/site.scss"), "body {color:red;}");
+    json_object_object_add(copy.get(), "name", jsonString("different-project"));
+    json_object_object_add(member(copy.get(), "liveReload"), "staticRoutes",
+                           json_object_get(parseConfig(R"({"/docs/":"src"})").get()));
+    const auto importFile = root.filePath("import.json");
+    putFile(importFile, QByteArray(json_object_to_json_string_ext(copy.get(), JSON_C_TO_STRING_PLAIN)));
+    for (bool save : {false, true}) {
+        SettingsDialog existing(source, "lol", data, cfg.get());
+        existing.show();
+        app.processEvents();
+        QTimer::singleShot(100, [&] {
+            auto *chooser = qobject_cast<QFileDialog *>(app.activeModalWidget());
+            check(chooser, "import chooser");
+            chooser->selectFile(importFile);
+            QTimer::singleShot(100, [&] {
+                auto *confirm = qobject_cast<QMessageBox *>(app.activeModalWidget());
+                check(confirm && confirm->checkBox() && !confirm->checkBox()->isChecked(), "commands opt-in");
+                confirm->button(QMessageBox::Ok)->click();
+            });
+            static_cast<QDialog *>(chooser)->accept();
+        });
+        for (auto *button : existing.findChildren<QPushButton *>())
+            if (button->text() == "Импорт настроек…") { button->click(); break; }
+        app.processEvents(); // queued rebuild
+        check(readSettingsFile(source, error) == data, "import staged");
+        bool description = false;
+        for (auto *line : existing.findChildren<QLineEdit *>())
+            if (line->text() == "Edited") description = true;
+        check(description, "imported form");
+        auto *liveTab = existing.findChild<QTabWidget *>()->widget(1);
+        auto *routeTable = liveTab->findChild<QTableWidget *>();
+        check(routeTable && routeTable->rowCount() == 1, "imported routes");
+        auto *routeCell = routeTable->cellWidget(0, 2);
+        check(routeCell && routeCell->findChild<QComboBox *>() &&
+              routeCell->layout()->contentsMargins().left() >= 4, "route selector inset");
+        if (save) {
+            for (auto *button : existing.findChildren<QPushButton *>())
+                if (button->text() == "Сохранить") { button->click(); break; }
+            check(existing.result() == QDialog::Accepted, "save imported");
+            auto result = parseConfig(readSettingsFile(source, error));
+            check(stringValue(member(result.get(), "name")) == "lol" &&
+                  stringValue(member(result.get(), "description")) == "Edited" &&
+                  listText(member(result.get(), "scssExclude")) == "src/archive\nsrc/vendor" &&
+                  json_object_get_int(member(result.get(), "extra")) == 123 &&
+                  !member(result.get(), "tasks"), "import saved");
+        } else {
+            existing.reject();
+            check(readSettingsFile(source, error) == data, "cancel import");
+        }
+    }
 #ifdef Q_OS_WIN
     check(QFile::remove(registry), "remove test registry");
 #endif

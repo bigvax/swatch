@@ -737,6 +737,8 @@ public:
         return columns;
     }
 
+    void addStretch() { layout->addStretch(1); }
+
     QFormLayout *form = nullptr;
 
 protected:
@@ -861,13 +863,24 @@ public:
     SettingsDialog(const QString &path, const QString &fallback, const QByteArray &bytes, json_object *config,
                    bool creating = false, const QString &replaceDigest = {})
         : path(path), fallback(fallback), original(bytes), creating(creating), replaceDigest(replaceDigest),
-          baseline(nullptr, json_object_put)
+          baseline(nullptr, json_object_put), editSource(bytes)
     {
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        buildForm(config);
+    }
+
+private:
+    void buildForm(json_object *config)
+    {
+        thumbnails.clear();
         const QString project = stringValue(member(config, "name"), fallback);
         setStyleSheet("QGroupBox { font-weight: bold; }");
         setWindowTitle((creating ? QString("Новый проект Swatch — %1") : QString("Настройки Swatch — %1")).arg(project));
         resize(850, 748);
-        auto *layout = new QVBoxLayout(this);
+        formBody = new QWidget(this);
+        this->layout()->addWidget(formBody);
+        auto *layout = new QVBoxLayout(formBody);
         auto *tabs = new QTabWidget;
         layout->addWidget(tabs, 1);
 
@@ -900,15 +913,37 @@ public:
             auto *exportButton = new QPushButton(breezeIcon("document-save"), "Экспорт настроек…");
             exportButton->setToolTip("Сохранить текущие настройки, включая несохранённые правки и команды, в отдельный файл JSON.");
             auto *actions = new QHBoxLayout;
+            auto *importButton = new QPushButton(breezeIcon("document-open"), "Импорт настроек…");
+            importButton->setToolTip("Загрузить настройки из JSON в редактор без сохранения.");
             actions->addWidget(exportButton);
+            actions->addWidget(importButton);
             actions->addStretch();
             general->addRow("", actions);
             connect(exportButton, &QPushButton::clicked, this, [this] { save(false, true); });
+            connect(importButton, &QPushButton::clicked, this, [this] { importSettings(); });
         }
         watch = directoryField(build, "Папка SCSS", stringValue(member(config, "watch")));
         watch->setPlaceholderText("Автоматически по входным файлам");
         watch->setToolTip("Необязательная дополнительная папка для общих SCSS-зависимостей. "
                           "Папки всех исходных SCSS из таблицы и их подкаталоги наблюдаются автоматически.");
+
+        scssExclude = listField(build, "Исключённые папки", listText(member(config, "scssExclude")));
+        scssExclude->setAccessibleName("Исключённые папки SCSS");
+        scssExclude->setPlaceholderText("По одному пути на строку");
+        scssExclude->setMaximumHeight(72);
+        scssExclude->setToolTip("Папки относительно корня проекта или абсолютные пути. "
+                               "Изменения в них и их подкаталогах не запускают сборку SCSS.");
+        auto *excludeBrowse = new QPushButton(breezeIcon("folder-open"), "Добавить исключение…");
+        build->addRow("", excludeBrowse);
+        connect(excludeBrowse, &QPushButton::clicked, this, [this] {
+            const auto base = projectDirectory();
+            const auto chosen = QFileDialog::getExistingDirectory(this, "Исключить папку SCSS", base.absolutePath());
+            if (chosen.isEmpty()) return;
+            const auto relative = base.relativeFilePath(chosen);
+            const auto folder = relative == ".." || relative.startsWith("../") ? chosen : relative;
+            if (!scssExclude->toPlainText().split('\n').contains(folder))
+                scssExclude->appendPlainText(folder);
+        });
 
         targets = new QTableWidget(0, 2);
         targets->setHorizontalHeaderLabels({"Исходный SCSS", "Готовый CSS"});
@@ -1125,7 +1160,9 @@ public:
         ignore = makeList("Исключённые пути", listText(member(options, "ignore")));
         outer->addLayout(lists);
 
-        auto *advanced = page(tabs, "Дополнительно", "configure");
+        auto *advancedPage = new SettingsPage(true);
+        tabs->addTab(advancedPage, breezeIcon("configure"), "Дополнительно");
+        auto *advanced = advancedPage->addSection("Уведомления и трей", 0);
         notifications = checkbox(advanced, "Уведомлять об изменениях файлов",
                                  json_object_get_boolean(member(config, "notifications")));
         const auto *errorOption = member(config, "errorNotifications");
@@ -1133,6 +1170,7 @@ public:
                                       !errorOption || json_object_get_boolean(errorOption));
         auto *trayValue = member(config, "tray");
         tray = checkbox(advanced, "Показывать значок в системном трее", !trayValue || json_object_get_boolean(trayValue));
+        auto *phpLog = advancedPage->addSection("Журнал ошибок PHP", 0);
         phpErrorLog = new QLineEdit(stringValue(member(config, "phpErrorLog")));
         phpErrorLog->setPlaceholderText("Путь к файлу error_log");
         phpErrorLog->setToolTip("Журнал ошибок PHP или Nginx. Относительный путь отсчитывается от основной папки проекта.");
@@ -1140,7 +1178,7 @@ public:
         auto *browsePhpLog = new QPushButton(breezeIcon("document-open"), "Обзор…");
         phpLogRow->addWidget(phpErrorLog, 1);
         phpLogRow->addWidget(browsePhpLog);
-        advanced->addRow("Журнал ошибок PHP", phpLogRow);
+        phpLog->addRow("Файл журнала", phpLogRow);
         connect(browsePhpLog, &QPushButton::clicked, this, [this] {
             const QDir project = projectDirectory();
             const QString selected = QFileDialog::getOpenFileName(this, "Выбрать журнал PHP",
@@ -1150,6 +1188,7 @@ public:
                 phpErrorLog->setText(relative.startsWith("../") ? selected : relative);
             }
         });
+        auto *history = advancedPage->addSection("Журнал Swatch", 0);
         const auto limits = swatch::LogLimits::from(config);
         auto *historyRow = new QHBoxLayout;
         historyRow->setSpacing(6);
@@ -1176,7 +1215,7 @@ public:
         logArchives = addLimit("Архивов", 0, swatch::LogLimits::MaxArchives, limits.archives,
                                "0 — начинать новый файл без сохранения предыдущего. Журналы PHP и Nginx не изменяются.");
         historyRow->addStretch();
-        advanced->addRow("Журнал Swatch", historyRow);
+        history->addRow(historyRow);
         auto *estimate = new QLabel;
         estimate->setWordWrap(true);
         auto updateEstimate = [this, estimate] {
@@ -1188,8 +1227,10 @@ public:
         connect(logSize, &QSpinBox::valueChanged, estimate, updateEstimate);
         connect(logArchives, &QSpinBox::valueChanged, estimate, updateEstimate);
         updateEstimate();
-        advanced->addRow("", estimate);
-        warnings = listField(advanced, "Скрывать предупреждения Sass", listText(member(config, "silenceDeprecations")));
+        history->addRow(estimate);
+        auto *sass = advancedPage->addSection("Предупреждения Sass", 0);
+        warnings = listField(sass, "Скрывать предупреждения", listText(member(config, "silenceDeprecations")));
+        advancedPage->addStretch();
         auto *postPage = new SettingsPage(true, true);
         tabs->addTab(postPage, breezeIcon("view-filter"), "Постобработка");
         auto *postprocess = postPage->addSection("CSS", 0);
@@ -1303,7 +1344,8 @@ private:
 
     bool routeIsProxy(int row) const
     {
-        auto *mode = qobject_cast<QComboBox *>(routes->cellWidget(row, RouteMode));
+        auto *cell = routes->cellWidget(row, RouteMode);
+        auto *mode = cell ? cell->findChild<QComboBox *>() : nullptr;
         return mode && mode->currentIndex() == 1;
     }
 
@@ -1350,11 +1392,19 @@ private:
             routes->insertRow(row);
             routes->setItem(row, RoutePath, new QTableWidgetItem(prefix));
             auto *mode = new QComboBox;
-            mode->setStyleSheet("QComboBox { padding-left: 8px; }");
+            mode->setStyleSheet("QComboBox { padding: 2px 20px 2px 10px; }"
+                                "QComboBox QAbstractItemView::item { padding: 4px 10px; }");
             mode->addItems({"Встроенный сервер", "Прокси"});
             mode->setCurrentIndex(remote ? 1 : 0);
-            routes->setColumnWidth(RouteMode, qMax(220, mode->sizeHint().width() + 10));
-            routes->setCellWidget(row, RouteMode, mode);
+            routes->setColumnWidth(RouteMode, qMax(220, mode->sizeHint().width() + 16));
+            auto *cell = new QWidget;
+            auto *padding = new QHBoxLayout(cell);
+            padding->setContentsMargins(4, 2, 4, 2);
+            padding->addWidget(mode);
+            const int height = qMax(routes->verticalHeader()->defaultSectionSize(), mode->sizeHint().height() + 4);
+            routes->setRowHeight(row, height);
+            routes->setFixedHeight(routes->horizontalHeader()->sizeHint().height() + 2 * height + 4);
+            routes->setCellWidget(row, RouteMode, cell);
             auto *target = new QTableWidgetItem(source);
             target->setToolTip("Встроенный сервер открывает файлы из папки. Прокси передаёт полный путь на указанный сервер.");
             routes->setItem(row, RouteTarget, target);
@@ -2219,6 +2269,7 @@ private:
         json_object_object_add(obj, "projectRoot", jsonString(projectRoot->text().isEmpty() ? "." : projectRoot->text()));
         json_object_object_add(obj, "description", jsonString(description->text()));
         json_object_object_add(obj, "watch", jsonString(watch->text()));
+        json_object_object_add(obj, "scssExclude", jsonList(scssExclude));
         json_object_object_add(obj, "style", jsonString(style->currentIndex() ? "compressed" : "expanded"));
         json_object_object_add(obj, "cssIndent", jsonString(indent->currentData().toString()));
         json_object_object_add(obj, "cssIndentWidth", json_object_new_int(indentWidth->value()));
@@ -2381,6 +2432,43 @@ private:
         return false;
     }
 
+    void importSettings()
+    {
+        const auto source = QFileDialog::getOpenFileName(this, "Импорт настроек",
+            QFileInfo(path).dir().absolutePath(), "JSON (*.json)");
+        if (source.isEmpty()) return;
+        QString error;
+        auto importedConfig = parseConfig(readSettingsFile(source, error));
+        if (!error.isEmpty() || !makePortable(importedConfig.get(), QFileInfo(source).dir(), error)) {
+            showError(error.isEmpty() ? "Не удалось прочитать настройки JSON." : error);
+            return;
+        }
+        QMessageBox confirm(QMessageBox::Question, "Импорт настроек",
+            "Заменить текущие настройки в редакторе? Несохранённые изменения будут потеряны. "
+            "Имя и основная папка проекта сохранятся. Настройки запишутся только после сохранения.",
+            QMessageBox::Ok | QMessageBox::Cancel, this);
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        if (member(importedConfig.get(), "tasks"))
+            confirm.setCheckBox(new QCheckBox("Импортировать пользовательские команды (только из доверенного файла)"));
+        if (confirm.exec() != QMessageBox::Ok) return;
+        const bool importCommands = confirm.checkBox() && confirm.checkBox()->isChecked();
+        const QString projectName = name->text();
+        const QString root = projectRoot->text();
+        prepareSample(importedConfig.get(), projectName, importCommands);
+        json_object_object_add(importedConfig.get(), "projectRoot", jsonString(root.isEmpty() ? "." : root));
+        const QByteArray bytes(json_object_to_json_string_ext(importedConfig.get(), JSON_C_TO_STRING_PRETTY));
+        // Rebuild all pages from the same JSON, including unrecognised options.
+        // Defer deleting the button that emitted clicked() until the slot returns.
+        QTimer::singleShot(0, this, [this, bytes] {
+            auto importedConfig = parseConfig(bytes);
+            if (!importedConfig) return;
+            editSource = bytes;
+            imported = true;
+            delete formBody;
+            buildForm(importedConfig.get());
+        });
+    }
+
     void save(bool restart = false, bool exporting = false)
     {
         const int result = restart ? SWATCH_SETTINGS_APPLY : QDialog::Accepted;
@@ -2408,13 +2496,13 @@ private:
             showError("Каждый исходный SCSS-файл должен быть указан только один раз.");
             return;
         }
-        const bool changed = !json_object_equal(edited.get(), baseline.get());
+        const bool changed = imported || !json_object_equal(edited.get(), baseline.get());
         if (!exporting && !creating && !changed && !restart) {
             accept();
             return;
         }
 
-        const Json config = parseConfig(original);
+        const Json config = parseConfig(editSource);
         json_object_object_foreach(edited.get(), key, value) {
             auto *before = member(baseline.get(), key);
             if (json_object_equal(value, before))
@@ -2536,6 +2624,10 @@ private:
     const bool creating;
     const QString replaceDigest;
     Json baseline;
+    QByteArray editSource;
+    bool imported = false;
+    QWidget *formBody = nullptr;
+    QPlainTextEdit *scssExclude;
     QTableWidget *routes;
     QComboBox *serverMode, *cssMode;
     QLineEdit *siteRoot;
