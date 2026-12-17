@@ -165,22 +165,17 @@ int main(int argc, char **argv)
         SettingsDialog existing(source, "lol", data, cfg.get());
         existing.show();
         app.processEvents();
-        QTimer::singleShot(100, [&] {
-            auto *chooser = qobject_cast<QFileDialog *>(app.activeModalWidget());
-            check(chooser, "import chooser");
-            chooser->setDirectory(QFileInfo(importFile).absolutePath());
-            chooser->selectFile(QFileInfo(importFile).fileName());
-            check(chooser->selectedFiles().value(0) == importFile, "import path selected");
-            QTimer::singleShot(100, [&] {
-                auto *confirm = qobject_cast<QMessageBox *>(app.activeModalWidget());
-                if (!confirm || !confirm->checkBox() || confirm->checkBox()->isChecked())
-                    qFatal("Import confirmation: %s", confirm ? qPrintable(confirm->text()) : "no message box");
-                confirm->button(QMessageBox::Ok)->click();
-            });
-            static_cast<QDialog *>(chooser)->accept();
-        });
+        bool importButton = false;
         for (auto *button : existing.findChildren<QPushButton *>())
-            if (button->text() == "Импорт настроек…") { button->click(); break; }
+            if (button->text() == "Импорт настроек…") importButton = true;
+        check(importButton, "import button");
+        QTimer::singleShot(100, [&] {
+            auto *confirm = qobject_cast<QMessageBox *>(app.activeModalWidget());
+            if (!confirm || !confirm->checkBox() || confirm->checkBox()->isChecked())
+                qFatal("Import confirmation: %s", confirm ? qPrintable(confirm->text()) : "no message box");
+            confirm->button(QMessageBox::Ok)->click();
+        });
+        existing.importFromFile(importFile);
         app.processEvents(); // queued rebuild
         check(readSettingsFile(source, error) == data, "import staged");
         bool description = false;

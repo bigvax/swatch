@@ -2436,7 +2436,13 @@ private:
     {
         const auto source = QFileDialog::getOpenFileName(this, "Импорт настроек",
             QFileInfo(path).dir().absolutePath(), "JSON (*.json)");
-        if (source.isEmpty()) return;
+        if (!source.isEmpty()) importFromFile(source);
+    }
+
+public:
+    // Also usable by the project-dialog regression test without a native file chooser.
+    void importFromFile(const QString &source)
+    {
         QString error;
         auto importedConfig = parseConfig(readSettingsFile(source, error));
         if (!error.isEmpty() || !makePortable(importedConfig.get(), QFileInfo(source).dir(), error)) {
@@ -2469,6 +2475,7 @@ private:
         });
     }
 
+private:
     void save(bool restart = false, bool exporting = false)
     {
         const int result = restart ? SWATCH_SETTINGS_APPLY : QDialog::Accepted;
