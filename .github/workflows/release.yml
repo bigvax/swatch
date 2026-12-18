@@ -1,6 +1,11 @@
 name: Swatch release
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the tested version from main (create its tag if needed)
+        type: boolean
+        default: false
   push:
     branches: ['feature/**', 'release/**']
     tags: ['v*']
@@ -63,8 +68,8 @@ jobs:
           compression-level: 0
           retention-days: 3
   publish:
-    needs: verify
-    if: github.ref_type == 'tag' && github.repository == 'bigvax/swatch'
+    needs: [metadata, verify]
+    if: github.repository == 'bigvax/swatch' && (github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -83,13 +88,20 @@ jobs:
         working-directory: bundle
         shell: bash
         run: |
-          tag=$GITHUB_REF_NAME
+          tag="v${{ needs.metadata.outputs.version }}"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           check_tag() {
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
           }
-          check_tag
           (cd dist && sha256sum -c ../SHA256SUMS)
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            test "$GITHUB_REF" = refs/heads/main
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+              gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+            fi
+          fi
+          check_tag
           gh release create "$tag" dist/* --verify-tag --draft --title "Swatch ${tag#v}" --notes-file notes.md
           mkdir downloads
           gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name==\"$tag\") | .assets[] | [.url,.name] | @tsv" | while read -r url name; do
