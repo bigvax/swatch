@@ -12,6 +12,8 @@ typedef gboolean (*task_cancel_fn)(void);
 
 struct build_tasks *build_tasks_read(json_object *config, const char *root,
                                      const char *config_path, const char *runtime, char **error);
+gboolean build_tasks_has_legacy_images(const struct build_tasks *tasks);
+void build_tasks_migrate_images(struct build_tasks *tasks, task_log_fn log, void *data);
 void build_tasks_schedule_builtin(struct build_tasks *tasks);
 int build_tasks_run_builtin(struct build_tasks *tasks, task_log_fn log, void *data,
                                task_cancel_fn cancelled);

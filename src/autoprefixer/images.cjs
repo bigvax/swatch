@@ -2,7 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {createHash, randomUUID} = require('node:crypto');
-const sharp = require('sharp');
+const os = require('node:os');
 const hash = data => createHash('sha256').update(data).digest('hex');
 const key = s => process.platform === 'win32' ? s.toLowerCase() : s;
 
@@ -32,6 +32,61 @@ async function write(file, data, replace) {
         if (replace) await fs.rename(tmp, file);
         else await fs.link(tmp, file);
     } finally { await fs.rm(tmp, {force: true}); }
+}
+
+// Ownership records are persistent user state, not disposable image caches.
+const legacyName = /^\.swatch-images-[0-9a-f]{16}\.json$/;
+function stateDirectory(root) {
+    const env = process.platform === 'win32' ? process.env.LOCALAPPDATA : process.env.XDG_STATE_HOME;
+    const base = env && path.isAbsolute(env) ? env : process.platform === 'win32'
+        ? path.join(os.homedir(), 'AppData', 'Local') : path.join(os.homedir(), '.local', 'state');
+    return path.join(base, process.platform === 'win32' ? 'Swatch' : 'swatch', 'images', hash(key(root)));
+}
+
+async function readManifest(file) {
+    const info = await stat(file);
+    if (!info) return;
+    if (!info.isFile()) throw Error('Ожидался обычный файл состояния: ' + file);
+    let bytes;
+    try { bytes = await fs.readFile(file); }
+    catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    const data = JSON.parse(bytes.toString('utf8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        Object.values(data).some(entry => !entry || typeof entry !== 'object' ||
+            typeof entry.input !== 'string' || typeof entry.rel !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(entry.signature) || !/^[0-9a-f]{64}$/.test(entry.digest)))
+        throw Error('Некорректный файл состояния: ' + file);
+    return {bytes, data};
+}
+
+async function migrateOne(root, name) {
+    const source = path.join(root, name);
+    const target = path.join(stateDirectory(root), name);
+    const legacy = await readManifest(source);
+    if (!legacy) return;
+    await fs.mkdir(path.dirname(target), {recursive: true, mode: 0o700});
+    if (!await stat(target)) {
+        try { await write(target, legacy.bytes, false); }
+        catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+    if (!(await readManifest(target))?.bytes.equals(legacy.bytes))
+        throw Error('Конфликт файлов состояния: ' + source + ' → ' + target);
+    const current = await readManifest(source);
+    if (!current) return;
+    if (!current.bytes.equals(legacy.bytes)) throw Error('Файл состояния изменился: ' + source);
+    try { await fs.unlink(source); }
+    catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    console.log('Перенесён файл состояния изображений: ' + name);
+}
+
+async function migrate(root) {
+    let ok = true;
+    for (const name of await fs.readdir(root)) {
+        if (!legacyName.test(name)) continue;
+        try { await migrateOne(root, name); }
+        catch (e) { console.error(name + ': ' + e.message); ok = false; }
+    }
+    return ok;
 }
 
 function changeCase(value, mode, rule) {
@@ -167,6 +222,7 @@ async function pruneCopies({src, dest, options, plans, state, ignored, sources, 
 }
 
 async function main(options, preview) {
+    const sharp = require('sharp');
     const report = (action, name, reason) => {
         if (preview) console.log(JSON.stringify([action, name, reason]));
     };
@@ -178,10 +234,19 @@ async function main(options, preview) {
     const dest = await directory(root, output, false, true);
     if (key(src) === key(dest) || key(src).startsWith(key(dest) + path.sep) ||
         key(dest).startsWith(key(src) + path.sep)) throw Error('Папки изображений пересекаются.');
-    const manifest = path.join(root, '.swatch-images-' + hash(key(output)).slice(0,16) + '.json');
-    const old = await stat(manifest);
-    if (old && !old.isFile()) throw Error('Ожидался файл кэша: ' + manifest);
-    const state = new Map(old ? Object.entries(JSON.parse(await fs.readFile(manifest, 'utf8'))) : []);
+    const name = '.swatch-images-' + hash(key(output)).slice(0,16) + '.json';
+    const manifest = path.join(stateDirectory(root), name);
+    if (!preview) {
+        await migrate(root);
+        // Fail closed if the active output's old record could not be moved.
+        if (await stat(path.join(root, name))) throw Error('Не удалось перенести файл состояния: ' + name);
+        await fs.mkdir(path.dirname(manifest), {recursive: true, mode: 0o700});
+    }
+    const legacy = preview ? await readManifest(path.join(root, name)) : undefined;
+    const old = await readManifest(manifest);
+    if (old && legacy && !old.bytes.equals(legacy.bytes))
+        throw Error('Конфликт файлов состояния: ' + name);
+    const state = new Map(Object.entries((old ?? legacy)?.data ?? {}));
     const plans = new Map();
     const sources = new Map();
     const excluded = exclude.map(s => key(s.replace(/\/+$/, '')));
@@ -282,6 +347,10 @@ async function main(options, preview) {
     if (failed) process.exitCode = 1;
 }
 async function run() {
+    if (process.argv[2] === '--migrate') {
+        if (!await migrate(await fs.realpath('.'))) process.exitCode = 1;
+        return;
+    }
     const preview = process.argv[2] === '--preview';
     const data = preview ? require('node:fs').readFileSync(0, 'utf8') : process.argv[2];
     await main(JSON.parse(data), preview);

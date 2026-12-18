@@ -1249,6 +1249,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
         watcher_close(&pages);
     }
     tray_update(tray, true, server != NULL);
+    build_tasks_migrate_images(tasks, task_log, NULL);
     build_tasks_schedule_builtin(tasks);
     bool reload_css = watches_scss && server && reload_after_build(live);
     const char *php_log = string(config, "phpErrorLog");
@@ -1770,7 +1771,8 @@ int main(int argc, char **argv)
     } else if (once) {
         bool ok = build(config, project, NULL, false);
         int js = 0;
-        if ((member(config, "javascript") || member(config, "images")) && !stopped) {
+        if (!stopped && (member(config, "javascript") || member(config, "images") ||
+                         build_tasks_has_legacy_images(tasks))) {
             struct history history = {0};
             g_autofree char *unit = project_unit(absolute);
             history_start(&history, unit, absolute);
