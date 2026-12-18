@@ -186,8 +186,15 @@ def scss_trees(extra):
             deadline = time.monotonic() + 20
             while time.monotonic() < deadline:
                 assert proc.poll() is None
-                if path.is_file() and expected in path.read_text(encoding="utf-8"):
-                    return
+                try:
+                    if expected in path.read_text(encoding="utf-8"):
+                        return
+                except FileNotFoundError:
+                    pass  # The initial build or an atomic replacement is pending.
+                except PermissionError:
+                    # Windows may lock the output briefly while Swatch replaces it.
+                    if sys.platform != "win32" or time.monotonic() >= deadline:
+                        raise
                 time.sleep(.05)
             raise TimeoutError(f"{path}: expected {expected}")
 
