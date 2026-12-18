@@ -27,11 +27,12 @@ inline void populateProjectPicker(QTreeWidget *projects, const QMap<QString, QSt
     projects->header()->resizeSection(0, 190);
     for (auto it = registered.cbegin(); it != registered.cend(); ++it) {
         const QString alias = it.key(), path = it.value();
-        if (skipMissing && !QFileInfo(path).isFile())
+        const bool missing = !QFileInfo(path).isFile();
+        if (skipMissing && missing)
             continue;
         QFile file(path);
         QString name = alias, description;
-        if (file.open(QIODevice::ReadOnly)) {
+        if (!missing && file.open(QIODevice::ReadOnly)) {
             auto bytes = file.readAll();
             if (bytes.startsWith("\xef\xbb\xbf"))
                 bytes.remove(0, 3);
@@ -43,7 +44,12 @@ inline void populateProjectPicker(QTreeWidget *projects, const QMap<QString, QSt
                 description = stringValue(member(config.get(), "description")).trimmed();
             }
         }
+        if (missing) description = "Нет swatch.json";
         auto *item = new QTreeWidgetItem(projects, {name, description.simplified()});
+        if (missing) {
+            item->setForeground(0, QColor(128, 128, 128));
+            item->setForeground(1, item->foreground(0));
+        }
         item->setData(0, ProjectAliasRole, alias);
         item->setData(0, ProjectConfigRole, path);
         const QString tooltip = "<qt>" + name.toHtmlEscaped()

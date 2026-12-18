@@ -1,10 +1,14 @@
-# Swatch 0.3.39
+# Swatch 0.3.40
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.39](https://github.com/bigvax/swatch/releases/tag/v0.3.39) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.40](https://github.com/bigvax/swatch/releases/tag/v0.3.40) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
+
+## Проверка проекта перед сборкой
+
+После [переноса настроек](help.md#перенос-настроек) запусти `swatch --check-config demo` или укажи файл через `swatch --check-config -c swatch.json`. Относительные пути отсчитываются от `projectRoot`, по умолчанию от каталога конфигурации. Команда проверяет наличие исходных файлов SCSS и JavaScript и папок локальных разделов. Для проверки синтаксиса исходников и их импортов выполни разовую сборку `swatch --once demo`.
 
 ## Изображения
 
@@ -19,9 +23,9 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.39/swatch-0.3.39-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.40/swatch-0.3.40-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.39/swatch-0.3.39-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.40/swatch-0.3.40-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -75,6 +79,12 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 список в `~/.config/swatch/projects.json` (или в `$XDG_CONFIG_HOME/swatch/`).
 Если там его нет, берёт `projects.json` рядом с программой. В архив входит пример записи для проекта `demo`. Без аргументов программа читает `swatch.json`
 в текущем каталоге. Опция `--once` выполняет одну сборку и завершает работу.
+
+В Linux окно проектов по умолчанию показывает записи без `swatch.json` серым.
+При открытии такой записи Swatch предложит создать конфиг в папке проекта.
+Чтобы скрыть эти записи, добавь поле `"showEmptyProjects": false` в корень
+активного `projects.json` и открой окно заново. Значение `true` возвращает полный список.
+
 Остановка наблюдения — `Ctrl+C`.
 Полная справка — `./build/swatch --help` или `./build/swatch -h`.
 Версия запущенного Swatch — `./build/swatch --version` или `./build/swatch -v`.
@@ -132,7 +142,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.39-1_amd64.deb
+sudo apt install ./swatch-site_0.3.40-1_amd64.deb
 /usr/bin/swatch --help
 ```
 

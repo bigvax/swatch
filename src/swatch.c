@@ -840,7 +840,7 @@ static struct live_settings live_settings(json_object *config, const char *base,
         return live;
     if (!json_object_is_type(options, json_type_object))
         fail("liveReload должен быть объектом или false.");
-    const char *route_error = live_routes(options, base, &live.routes);
+    const char *route_error = live_routes(options, base, &live.routes, project);
     if (route_error) fail(route_error);
     live.static_site = json_object_object_get_ex(options, "staticRoot", NULL);
     if (live.static_site) {
@@ -1738,6 +1738,27 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     g_autofree char *resolved_base = g_get_current_dir();
+    const char *display_name = string(config, "name");
+    const char *project = display_name ?: (fallback ?: "Swatch");
+    if (action == CHECK_CONFIG) {
+        bool missing = false;
+        json_object_object_foreach(member(config, "targets"), input, output) {
+            (void)output;
+            if (g_file_test(input, G_FILE_TEST_IS_REGULAR))
+                continue;
+            g_autofree char *path = g_canonicalize_filename(input, resolved_base);
+            fprintf(stderr, "Проект «%s». Не найден SCSS-файл:\n%s\n", project, path);
+            missing = true;
+        }
+        const char *entry = string(member(config, "javascript"), "entry");
+        if (entry && *entry && !g_file_test(entry, G_FILE_TEST_IS_REGULAR)) {
+            g_autofree char *path = g_canonicalize_filename(entry, resolved_base);
+            fprintf(stderr, "Проект «%s». Не найден JavaScript-файл (javascript.entry):\n%s\n", project, path);
+            missing = true;
+        }
+        if (missing)
+            return EXIT_FAILURE;
+    }
     if (autoprefixer) {
         if (!once && (action == FOREGROUND || action == CHECK_CONFIG || action == INIT ||
                       action == START || action == RESTART) && !run_autoprefixer(config, NULL, NULL, NULL))
@@ -1756,8 +1777,6 @@ int main(int argc, char **argv)
     struct build_tasks *tasks = build_tasks_read(config, resolved_base, absolute, runtime, &task_error);
     if (!tasks)
         fail(task_error);
-    const char *display_name = string(config, "name");
-    const char *project = display_name ?: (fallback ?: "Swatch");
     int result;
     bool apply_settings = false;
     if (action == RUN_TASK) {

@@ -79,6 +79,28 @@ int main(int argc, char **argv)
         qInfo("Project picker OK");
         return 0;
     }
+    auto sample = parseConfig(R"({
+        "watch":"missing","targets":{"keep.scss":"css/out.css","missing.scss":"css/other.css"},
+        "liveReload":{"watch":"missing","staticRoutes":{"/ok/":"lol/src","/skip/":"missing"},
+                      "proxyRoutes":{"/api/":"http://api"}},
+        "javascript":{"entry":"missing.js","output":"out.js"},
+        "images":{"input":"missing","output":"output"}
+    })");
+    putFile(root.filePath("keep.scss"), "body {}");
+    adaptSample(sample.get(), root);
+    auto *live = member(sample.get(), "liveReload");
+    auto *files = member(sample.get(), "targets");
+    check(member(files, "keep.scss") && !member(files, "missing.scss"), "filter SCSS");
+    check(stringValue(member(sample.get(), "watch")) == "." &&
+          stringValue(member(live, "watch")) == ".", "watch fallbacks");
+    check(member(member(live, "staticRoutes"), "/ok/") && !member(member(live, "staticRoutes"), "/skip/") &&
+          member(member(live, "proxyRoutes"), "/api/"), "filter routes");
+    check(!member(sample.get(), "javascript") && !member(sample.get(), "images") &&
+          member(sample.get(), "disabledImages"), "disable missing inputs");
+    adaptSample(sample.get(), QDir(root.filePath("lol/src")));
+    check(!member(live, "staticRoutes") && !sampleNeedsSetup(sample.get()), "keep proxy routes");
+    json_object_object_del(live, "proxyRoutes");
+    check(sampleNeedsSetup(sample.get()), "empty sample");
     auto cfg = parseConfig(data);
     QString error;
     check(!writeTemplate(source, source, "bad", error), "protect project");

@@ -7,16 +7,66 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#ifdef Q_OS_LINUX
+#include <sys/file.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace swatch {
 
-inline QMap<QString, QString> projectSamples()
+#ifndef Q_OS_WIN
+inline QString userRegistry()
 {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+        .filePath("swatch/projects.json");
+}
+
+#endif
+
+#ifdef Q_OS_LINUX
+inline QString removeProjectEntry(const QString &alias, const QString &config)
+{
+    const QString target = userRegistry();
+    const QString folder = QFileInfo(target).absolutePath();
+    if (!QDir().mkpath(folder))
+        return "Не удалось создать каталог " + folder;
+    // Use the same directory lock as swatch --init.
+    QFile lock;
+    int fd = ::open(QFile::encodeName(folder), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0 || !lock.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        if (fd >= 0) ::close(fd);
+        return "Не удалось открыть каталог " + folder;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0)
+        return "Список проектов занят. Повтори попытку.";
+    QFile input(QFileInfo::exists(target) ? target : applicationFile("projects.json"));
+    if (!input.open(QIODevice::ReadOnly)) return input.errorString();
+    auto registry = parseConfig(input.readAll());
+    if (input.error() != QFileDevice::NoError || !json_object_is_type(registry.get(), json_type_object))
+        return "Не удалось прочитать список проектов.";
+    const auto key = alias.toUtf8();
+    const QString dir = stringValue(member(registry.get(), key.constData()));
+    if (!QDir::isAbsolutePath(dir) || QDir(dir).filePath("swatch.json") != config)
+        return "Запись изменилась. Открой список проектов заново.";
+    json_object_object_del(registry.get(), key.constData());
+    QByteArray data(json_object_to_json_string_ext(registry.get(), JSON_C_TO_STRING_PRETTY | JSON_C_TO_STRING_NOSLASHESCAPE));
+    data += '\n';
+    QSaveFile output(target);
+    if (!output.open(QIODevice::WriteOnly) || output.write(data) != data.size() || !output.commit())
+        return output.errorString();
+    return {};
+}
+#endif
+
+inline QMap<QString, QString> projectSamples(bool *showEmpty = nullptr)
+{
+    if (showEmpty) *showEmpty = true;
 #ifdef Q_OS_WIN
     const QDir root(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
     const QString path = root.filePath("projects.json");
 #else
-    const QDir root(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation));
-    QString path = root.filePath("swatch/projects.json");
+    QString path = userRegistry();
     if (!QFileInfo::exists(path))
         path = applicationFile("projects.json");
 #endif
@@ -26,7 +76,11 @@ inline QMap<QString, QString> projectSamples()
         return samples;
     auto registry = parseConfig(file.readAll());
     if (json_object_is_type(registry.get(), json_type_object)) {
+        auto *option = member(registry.get(), "showEmptyProjects");
+        if (showEmpty && json_object_is_type(option, json_type_boolean))
+            *showEmpty = json_object_get_boolean(option);
         json_object_object_foreach(registry.get(), alias, folder) {
+            if (!json_object_is_type(folder, json_type_string)) continue;
             const QString dir = stringValue(folder);
             if (QDir::isAbsolutePath(dir))
                 samples.insert(QString::fromUtf8(alias), QDir(dir).filePath("swatch.json"));
@@ -113,6 +167,61 @@ inline bool makePortable(json_object *cfg, const QDir &base, QString &error)
     }
     json_object_object_del(cfg, "projectRoot");
     return error.isEmpty();
+}
+
+inline void filterSampleRoutes(json_object *cfg, const QDir &destination)
+{
+    auto *live = member(cfg, "liveReload");
+    auto *routes = member(live, "staticRoutes");
+    if (!json_object_is_type(routes, json_type_object))
+        return;
+
+    json_object_object_foreach(routes, key, value) {
+        const QString path = stringValue(value);
+        if (path.isEmpty() || !QFileInfo(destination, path).isDir())
+            json_object_object_del(routes, key);
+    }
+    if (json_object_object_length(routes) == 0)
+        json_object_object_del(live, "staticRoutes");
+}
+
+// Run only after makePortable has rebased the sample's paths.
+inline void adaptSample(json_object *cfg, const QDir &destination)
+{
+    filterSampleRoutes(cfg, destination);
+    auto hasDirectory = [&](json_object *obj, const char *key) {
+        const QString path = stringValue(member(obj, key));
+        return !path.isEmpty() && QFileInfo(destination, path).isDir();
+    };
+    for (auto *section : {cfg, member(cfg, "liveReload")}) {
+        if (member(section, "watch") && !hasDirectory(section, "watch"))
+            json_object_object_add(section, "watch", json_object_new_string("."));
+    }
+    if (auto *targets = member(cfg, "targets"); json_object_is_type(targets, json_type_object)) {
+        json_object_object_foreach(targets, input, output) {
+            (void)output;
+            if (!QFileInfo(destination, QString::fromUtf8(input)).isFile())
+                json_object_object_del(targets, input);
+        }
+    }
+    if (auto *images = member(cfg, "images"); images && !hasDirectory(images, "input")) {
+        json_object_object_add(cfg, "disabledImages", json_object_get(images));
+        json_object_object_del(cfg, "images");
+    }
+    if (auto *js = member(cfg, "javascript"); js &&
+        !QFileInfo(destination, stringValue(member(js, "entry"))).isFile())
+        json_object_object_del(cfg, "javascript");
+}
+
+inline bool sampleNeedsSetup(json_object *cfg)
+{
+    auto populated = [](json_object *object) {
+        return json_object_is_type(object, json_type_object) && json_object_object_length(object);
+    };
+    auto *live = member(cfg, "liveReload");
+    return !populated(member(cfg, "targets")) && !member(cfg, "javascript") && !member(cfg, "images")
+        && !member(live, "staticRoot") && !populated(member(live, "staticRoutes"))
+        && !populated(member(live, "proxyRoutes"));
 }
 
 inline void prepareSample(json_object *cfg, const QString &name, bool tasks)

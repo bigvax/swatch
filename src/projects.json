@@ -1,3 +1,4 @@
 {
+  "showEmptyProjects": true,
   "demo": "/srv/www/demo"
 }

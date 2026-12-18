@@ -97,6 +97,7 @@ struct Project {
     bool tray = true;
     QStringList warnings;
     QList<Target> targets;
+    QString javascriptEntry;
     LiveSettings live;
     bool builtin = false;
     std::unique_ptr<build_tasks, decltype(&build_tasks_free)> tasks{nullptr, build_tasks_free};
@@ -146,7 +147,7 @@ bool readLiveSettings(json_object *options, Project &project, QString &error)
         return false;
     }
     GHashTable *routes = nullptr;
-    if (const char *problem = live_routes(options, project.directory.toUtf8().constData(), &routes)) {
+    if (const char *problem = live_routes(options, project.directory.toUtf8().constData(), &routes, project.name.toUtf8().constData())) {
         error = QString::fromUtf8(problem);
         return false;
     }
@@ -275,6 +276,8 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
     data.builtin = field("javascript") || field("images");
+    if (field("javascript"))
+        data.javascriptEntry = absolutePath(data.directory, stringValue(member(field("javascript"), "entry")));
     const bool imageSettings = json_object_is_type(field("disabledImages"), json_type_object);
     auto *routes = member(field("liveReload"), "staticRoutes");
     json_object *proxyRoutes = member(field("liveReload"), "proxyRoutes");
@@ -1444,8 +1447,22 @@ int main(int argc, char **argv)
         out(error, stderr);
         return 1;
     }
-    if (cli.isSet("check-config"))
-        return 0;
+    if (cli.isSet("check-config")) {
+        bool missing = false;
+        for (const Target &target : project.targets) {
+            if (QFileInfo(target.input).isFile())
+                continue;
+            out(QString("Проект «%1». Не найден SCSS-файл:\n%2")
+                    .arg(project.name, QDir::toNativeSeparators(target.input)), stderr);
+            missing = true;
+        }
+        if (!project.javascriptEntry.isEmpty() && !QFileInfo(project.javascriptEntry).isFile()) {
+            out(QString("Проект «%1». Не найден JavaScript-файл (javascript.entry):\n%2")
+                    .arg(project.name, QDir::toNativeSeparators(project.javascriptEntry)), stderr);
+            missing = true;
+        }
+        return missing ? 1 : 0;
+    }
     const bool once = cli.isSet("once");
     const int css = once && !project.targets.isEmpty() ? buildProject(project) : 0;
     if (once && (cli.isSet(scssOnly) || (!project.builtin && !build_tasks_has_legacy_images(project.tasks.get()))))

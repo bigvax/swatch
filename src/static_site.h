@@ -100,7 +100,7 @@ static int site_open(const char *root, char **parts, bool *directory, gint64 *le
 }
 
 // Store decoded, slash-delimited mount names without leading/trailing slashes.
-static const char *read_routes(json_object *options, const char *base, GHashTable *map, bool remote)
+static const char *read_routes(json_object *options, const char *base, GHashTable *map, bool remote, const char *project)
 {
     json_object *entries = NULL;
     if (!json_object_object_get_ex(options, remote ? "proxyRoutes" : "staticRoutes", &entries))
@@ -141,19 +141,25 @@ static const char *read_routes(json_object *options, const char *base, GHashTabl
             continue;
         }
         g_autofree char *folder = g_canonicalize_filename(dir, base);
-        if (!folder || !g_file_test(folder, G_FILE_TEST_IS_DIR))
-            return "Проверь папки локальных разделов. Одна из них не найдена.";
+        if (!folder || !g_file_test(folder, G_FILE_TEST_IS_DIR)) {
+            // Keep the returned diagnostic valid until the next failure on this thread.
+            static GPrivate diagnostic = G_PRIVATE_INIT(g_free);
+            char *message = g_strdup_printf("Проект «%s». Не найдена папка раздела «%s»:\n%s",
+                                           project, key, folder ? folder : dir);
+            g_private_replace(&diagnostic, message);
+            return message;
+        }
         g_hash_table_insert(map, g_steal_pointer(&prefix), g_steal_pointer(&folder));
     }
     return NULL;
 }
 
-const char *live_routes(json_object *options, const char *base, GHashTable **routes)
+const char *live_routes(json_object *options, const char *base, GHashTable **routes, const char *project)
 {
     *routes = NULL;
     g_autoptr(GHashTable) map = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
-    const char *error = read_routes(options, base, map, false);
-    if (!error) error = read_routes(options, base, map, true);
+    const char *error = read_routes(options, base, map, false, project);
+    if (!error) error = read_routes(options, base, map, true, project);
     if (!error && g_hash_table_size(map)) *routes = g_steal_pointer(&map);
     return error;
 }

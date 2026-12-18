@@ -12,6 +12,31 @@ from pathlib import Path
 binary = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "build/swatch"
 
 
+def check_sources():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        site = root / "site"
+        site.mkdir()
+        config = root / "swatch.json"
+        settings = dict(name="SourceCheck", projectRoot="site", watch=".",
+                        targets={"app.scss": "css/app.css"},
+                        javascript=dict(entry="app.js", output="dist/app.js"))
+        cmd = [binary, "--check-config", "-c", config]
+        config.write_text(json.dumps(settings))
+        result = subprocess.run(cmd, capture_output=True)
+        assert result.returncode == 1, result
+        assert b"SourceCheck" in result.stderr, result.stderr
+        for name in ("app.scss", "app.js"):
+            path = site / name
+            assert str(path).lower().encode() in result.stderr.lower(), result.stderr
+            path.touch()
+        subprocess.run(cmd, check=True)
+        assert not (site / "css").exists() and not (site / "dist").exists()
+
+
+check_sources()
+
+
 def exercise(mode):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)

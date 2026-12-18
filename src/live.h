@@ -11,7 +11,7 @@ const char *live_css_mode(json_object *options, enum css_mode *mode);
 enum reload_kind live_css_event(enum css_mode mode, bool compiled);
 struct live_server;
 
-const char *live_routes(json_object *options, const char *base, GHashTable **routes);
+const char *live_routes(json_object *options, const char *base, GHashTable **routes, const char *project);
 struct live_server *live_start(const char *upstream, unsigned port, bool lan, bool static_site, GHashTable *routes);
 bool live_lan_available(const struct live_server *server);
 void live_notify(struct live_server *server, enum reload_kind kind);

@@ -2745,6 +2745,32 @@ void restartRunning(const QString &path, const QString &fallback)
     warning.exec();
 }
 
+bool editNewConfig(const QString &path, const QString &name, Json sample, const QString &replaceDigest)
+{
+    QFile file(QCoreApplication::applicationDirPath() + "/swatch.default.json");
+    const bool useSample = bool(sample);
+    auto config = std::move(sample);
+    if (!useSample && file.open(QIODevice::ReadOnly))
+        config = parseConfig(file.readAll());
+    if (!json_object_is_type(config.get(), json_type_object)) {
+        QMessageBox::warning(nullptr, "Новый проект Swatch", "Не удалось прочитать шаблон настроек Swatch.");
+        return false;
+    }
+    auto *obj = config.get();
+    json_object_object_add(obj, "name", jsonString(name));
+    const QDir root = QFileInfo(path).dir();
+    if (!useSample && !QFileInfo(root.filePath("www/assets/scss/main.scss")).isFile()) {
+        const bool scss = QFileInfo(root.filePath("scss")).isDir();
+        json_object_object_add(obj, "watch", jsonString(scss ? "scss" : "."));
+        auto *targets = json_object_new_object();
+        json_object_object_add(targets, scss ? "scss/main.scss" : "main.scss", jsonString("css/main.css"));
+        json_object_object_add(obj, "targets", targets);
+    }
+    const QByteArray defaults(json_object_to_json_string_ext(obj, JSON_C_TO_STRING_PLAIN));
+    SettingsDialog dialog(path, name, defaults, obj, true, replaceDigest);
+    return dialog.exec() == QDialog::Accepted;
+}
+
 void newProject()
 {
     QDialog wizard;
@@ -2846,6 +2872,23 @@ void newProject()
                 QMessageBox::warning(&wizard, wizard.windowTitle(), error);
                 return;
             }
+            const QDir destination = QFileInfo(path).dir();
+            adaptSample(candidate.get(), destination);
+            auto *live = member(candidate.get(), "liveReload");
+            if (auto *root = member(live, "staticRoot")) {
+                const QString site = stringValue(root);
+                if (site.isEmpty() || !QFileInfo(destination, site).isDir()) {
+                    const QString chosen = QFileDialog::getExistingDirectory(&wizard,
+                        "Папка сайта из образца не найдена. Выбери папку сайта", destination.absolutePath());
+                    if (chosen.isEmpty()) return;
+                    json_object_object_add(live, "staticRoot", jsonString(destination.relativeFilePath(chosen)));
+                }
+            }
+            if (sampleNeedsSetup(candidate.get()))
+                QMessageBox::information(&wizard, "Новый проект Swatch",
+                    "В новом проекте не осталось настроек сборки или разделов сайта из образца. "
+                    "В следующем окне добавь пару SCSS → CSS, включи JavaScript, обработку изображений "
+                    "или настрой встроенный HTTP-сервер.");
             sample = std::move(candidate);
             wizard.accept();
             return;
@@ -2892,28 +2935,7 @@ void newProject()
         return;
     }
 
-    QFile file(QCoreApplication::applicationDirPath() + "/swatch.default.json");
-    const bool useSample = bool(sample);
-    auto config = std::move(sample);
-    if (!useSample && file.open(QIODevice::ReadOnly))
-        config = parseConfig(file.readAll());
-    if (!json_object_is_type(config.get(), json_type_object)) {
-        QMessageBox::warning(nullptr, wizard.windowTitle(), "Не удалось прочитать шаблон настроек Swatch.");
-        return;
-    }
-    auto *obj = config.get();
-    json_object_object_add(obj, "name", jsonString(name));
-    const QDir root = QFileInfo(path).dir();
-    if (!useSample && !QFileInfo(root.filePath("www/assets/scss/main.scss")).isFile()) {
-        const bool scss = QFileInfo(root.filePath("scss")).isDir();
-        json_object_object_add(obj, "watch", jsonString(scss ? "scss" : "."));
-        auto *targets = json_object_new_object();
-        json_object_object_add(targets, scss ? "scss/main.scss" : "main.scss", jsonString("css/main.css"));
-        json_object_object_add(obj, "targets", targets);
-    }
-    const QByteArray defaults(json_object_to_json_string_ext(obj, JSON_C_TO_STRING_PLAIN));
-    SettingsDialog dialog(path, name, defaults, obj, true, replaceDigest);
-    if (dialog.exec() == QDialog::Accepted)
+    if (editNewConfig(path, name, std::move(sample), replaceDigest))
         QMessageBox::information(nullptr, wizard.windowTitle(), "Проект создан и добавлен в список Swatch.");
 }
 
@@ -2923,12 +2945,40 @@ void projectsWindow()
     QDialog dialog;
     dialog.setWindowTitle("Swatch");
     dialog.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
-    dialog.resize(640, 320);
+    dialog.resize(760, 320);
     auto *layout = new QVBoxLayout(&dialog);
     layout->addWidget(new QLabel("Проекты Swatch"));
     auto *projects = new QTreeWidget;
     layout->addWidget(projects, 1);
-    populateProjectPicker(projects, projectSamples());
+    bool showEmpty = true;
+    auto registered = projectSamples(&showEmpty);
+    populateProjectPicker(projects, registered, !showEmpty);
+    auto offerConfig = [&](QTreeWidgetItem *item) {
+        const QString path = item->data(0, ProjectConfigRole).toString();
+        const QFileInfo config(path);
+        if (config.isFile()) return false;
+        if (!config.dir().exists()) {
+            QMessageBox::warning(&dialog, "Swatch", "Папка проекта недоступна.\n" + config.absolutePath());
+            return true;
+        }
+        QMessageBox prompt(QMessageBox::Question, "Swatch", "Создать конфиг проекта?\n" + path,
+                           QMessageBox::Yes | QMessageBox::No, &dialog);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.button(QMessageBox::Yes)->setText("Создать…");
+        prompt.button(QMessageBox::No)->setText("Отмена");
+        if (prompt.exec() == QMessageBox::Yes) {
+            const QString alias = item->data(0, ProjectAliasRole).toString();
+            if (editNewConfig(path, alias, Json(nullptr, json_object_put), {})) {
+                populateProjectPicker(projects, registered, !showEmpty);
+                for (int i = 0; i < projects->topLevelItemCount(); ++i) {
+                    auto *row = projects->topLevelItem(i);
+                    if (row->data(0, ProjectAliasRole).toString() == alias)
+                        projects->setCurrentItem(row);
+                }
+            }
+        }
+        return true;
+    };
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     buttons->button(QDialogButtonBox::Close)->setText("Закрыть");
     auto *start = buttons->addButton("Запустить", QDialogButtonBox::ActionRole);
@@ -2937,13 +2987,46 @@ void projectsWindow()
     settings->setIcon(breezeIcon("configure"));
     auto *create = buttons->addButton("Новый проект…", QDialogButtonBox::ActionRole);
     create->setIcon(breezeIcon("folder-new"));
+    auto *remove = buttons->addButton("Удалить проект", QDialogButtonBox::ActionRole);
+    remove->setIcon(breezeIcon("edit-delete"));
+    auto *empty = new QLabel;
+    layout->insertWidget(1, empty);
+    auto updateEmpty = [&] {
+        empty->setText(registered.isEmpty() ? "Нет зарегистрированных проектов. Создай новый проект." : "Все проекты без swatch.json скрыты.");
+        empty->setVisible(!projects->topLevelItemCount());
+    };
     layout->addWidget(buttons);
     auto update = [=] {
+        remove->setEnabled(projects->currentItem() != nullptr);
         start->setEnabled(projects->currentItem() != nullptr);
         settings->setEnabled(projects->currentItem() != nullptr);
     };
     QObject::connect(projects, &QTreeWidget::currentItemChanged, &dialog, update);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        auto *item = projects->currentItem();
+        if (!item) return;
+        const QString alias = item->data(0, ProjectAliasRole).toString();
+        const QString path = item->data(0, ProjectConfigRole).toString();
+        QMessageBox prompt(QMessageBox::Question, "Удалить проект",
+            "Удалить «" + alias + "» из списка?\n" + QFileInfo(path).absolutePath()
+            + "\n\nПапка проекта и все файлы останутся на диске.", QMessageBox::Cancel, &dialog);
+        prompt.setTextFormat(Qt::PlainText);
+        prompt.button(QMessageBox::Cancel)->setText("Отмена");
+        auto *confirm = prompt.addButton("Удалить", QMessageBox::DestructiveRole);
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.exec();
+        if (prompt.clickedButton() != confirm) return;
+        const QString error = removeProjectEntry(alias, path);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(&dialog, "Не удалось удалить проект", error);
+            return;
+        }
+        registered = projectSamples(&showEmpty);
+        populateProjectPicker(projects, registered, !showEmpty);
+        updateEmpty();
+        update();
+    });
     QObject::connect(create, &QPushButton::clicked, &dialog, [&] {
         dialog.hide();
         newProject();
@@ -2951,7 +3034,7 @@ void projectsWindow()
     });
     QObject::connect(settings, &QPushButton::clicked, &dialog, [&] {
         auto *item = projects->currentItem();
-        if (!item) return;
+        if (!item || offerConfig(item)) return;
         if (QProcess::startDetached(applicationFile("swatch-settings"),
                                     {item->data(0, ProjectConfigRole).toString(), item->data(0, ProjectAliasRole).toString()}))
             dialog.accept();
@@ -2960,7 +3043,7 @@ void projectsWindow()
     });
     QObject::connect(start, &QPushButton::clicked, &dialog, [&] {
         auto *item = projects->currentItem();
-        if (!item) return;
+        if (!item || offerConfig(item)) return;
         QProcess process;
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("SWATCH_SERVICE_PROJECT", item->data(0, ProjectAliasRole).toString());
@@ -2982,8 +3065,7 @@ void projectsWindow()
         warning.exec();
     });
     QObject::connect(projects, &QTreeWidget::itemDoubleClicked, start, &QPushButton::click);
-    if (!projects->topLevelItemCount())
-        layout->insertWidget(1, new QLabel("Нет зарегистрированных проектов. Создай новый проект."));
+    updateEmpty();
     update();
     dialog.exec();
 }
