@@ -221,6 +221,10 @@ for dir in "${swatch_legacy_dirs[@]}"; do
     rmdir -- "$stage/runtime/$dir" 2>/dev/null || true
 done
 for path in "${swatch_files[@]}" "${package_modules[@]}"; do
+    # Список из архива нужен только при отсутствии пользовательского списка.
+    if [[ $path == projects.json && ( -e $stage/runtime/$path || -L $stage/runtime/$path ) ]]; then
+        continue
+    fi
     package_file "$path"
     # Сначала убираем прежнюю запись, чтобы не писать через ссылку.
     rm -f -- "$stage/runtime/$path"
