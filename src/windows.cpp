@@ -1247,6 +1247,7 @@ private:
         startPreview();
         updateTray();
         checkChanges(false, true);
+        build_tasks_migrate_images(project.tasks.get(), taskLog, this);
         build_tasks_schedule_builtin(project.tasks.get());
         if (build_tasks_pending(project.tasks.get()))
             taskTimer.start();
@@ -1447,7 +1448,7 @@ int main(int argc, char **argv)
         return 0;
     const bool once = cli.isSet("once");
     const int css = once && !project.targets.isEmpty() ? buildProject(project) : 0;
-    if (once && (cli.isSet(scssOnly) || !project.builtin))
+    if (once && (cli.isSet(scssOnly) || (!project.builtin && !build_tasks_has_legacy_images(project.tasks.get()))))
         return css;
     if (once || runTask) {
         const QString original = runTask && cli.value("task") == "images"

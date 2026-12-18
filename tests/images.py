@@ -31,7 +31,8 @@ def wait_for(test):
     raise AssertionError("watch timeout")
 
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as state_dir:
+    os.environ["XDG_STATE_HOME"] = state_dir
     root = Path(d)
     config = root / 'swatch.json'
     command = [os.environ.get('SWATCH_BINARY', repo / 'build/swatch'), '-c', config]
@@ -59,6 +60,25 @@ with tempfile.TemporaryDirectory() as d:
     run('--once')
     assert (out / 'лист.png').is_file() and (out / 'лист-thumb.png').is_file()
     assert not target.exists()
+    central, = Path(state_dir).glob('swatch/images/*/.swatch-images-*.json')
+    assert not list(root.glob('.swatch-images-*.json'))
+    legacy = root / central.name
+    contents = central.read_bytes()
+    central.rename(legacy)
+    alternate = root / '.swatch-images-0123456789abcdef.json'
+    alternate.write_bytes(contents)
+    stamp = (out / 'лист.png').stat().st_mtime_ns
+    config.write_text(json.dumps(dict(disabledImages=dict(input='арт', output='www'),
+                                      tray=False, liveReload=False)))
+    run('--check-config')
+    assert legacy.exists() and alternate.exists() and not central.exists()
+    run('--once')
+    assert not legacy.exists() and not alternate.exists()
+    assert central.read_bytes() == contents
+    assert central.with_name(alternate.name).read_bytes() == contents
+    configure()
+    run('--task', 'images')
+    assert (out / 'лист.png').stat().st_mtime_ns == stamp
     configure(format='webp')
     run('--task', 'images')
     assert not target.exists()
@@ -133,7 +153,8 @@ with tempfile.TemporaryDirectory() as d:
         proc.wait(timeout=5)
 print('Images OK')
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as state_dir:
+    os.environ["XDG_STATE_HOME"] = state_dir
     root = Path(d)
     config = root / "swatch.json"
     command = [os.environ.get("SWATCH_BINARY", repo / "build/swatch"), "-c", config]
@@ -173,7 +194,8 @@ with tempfile.TemporaryDirectory() as d:
 print("Image case OK")
 
 # Preview uses the unsaved settings and must not create the destination or cache.
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as state_dir:
+    os.environ["XDG_STATE_HOME"] = state_dir
     import shutil
     root = Path(d)
     config = root / 'swatch.json'
@@ -203,6 +225,12 @@ with tempfile.TemporaryDirectory() as d:
     assert len(preview()) == 4 and not out.exists()
     run('--once')
     assert not preview()
+    central, = Path(state_dir).glob('swatch/images/*/.swatch-images-*.json')
+    legacy = root / central.name
+    central.rename(legacy)
+    assert not preview() and legacy.exists() and not central.exists()
+    run('--task', 'images')
+    assert not legacy.exists() and central.exists()
     initial = set(out.iterdir())
     lower = {'арт/gallery': {'name': 'lower', 'extension': 'lower'}}
     configure(convertFolders=rules, caseFolders=lower, removeStale=True)
@@ -254,7 +282,8 @@ with tempfile.TemporaryDirectory() as d:
     assert (out / 'Photo.webp').is_symlink() and edited.read_bytes() == b'manual'
 print('Image symlinks OK')
 
-with tempfile.TemporaryDirectory() as d:
+with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as state_dir:
+    os.environ["XDG_STATE_HOME"] = state_dir
     root = Path(d)
     config = root / 'swatch.json'
     command = [binary, '-c', config]

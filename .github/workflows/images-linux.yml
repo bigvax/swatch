@@ -51,6 +51,7 @@ jobs:
             "$dir/swatch" --version | grep -Fx "Swatch $version"
             cp build/image-dialog "$dir/"
             QT_QPA_PLATFORM=offscreen timeout 60 "$dir/image-dialog"
+            python3 tests/image_state.py "$dir/autoprefixer/node" "$dir/autoprefixer/images.cjs"
             SWATCH_BINARY="$dir/swatch" python3 tests/images.py
           done
           '

@@ -39,7 +39,7 @@ struct build_task {
 struct build_tasks {
     GPtrArray *entries;
     GMainContext *context;
-    char *root;
+    char *root, *runtime;
     task_log_fn log;
     void *log_data;
     gboolean watches_files;
@@ -363,6 +363,7 @@ struct build_tasks *build_tasks_read(json_object *config, const char *root,
     tasks->entries = g_ptr_array_new_with_free_func(free_task);
     tasks->context = g_main_context_new();
     tasks->root = g_strdup(root);
+    tasks->runtime = g_strdup(runtime);
     g_autofree char *config_key = NULL;
     json_object *javascript = NULL, *entries = NULL;
     if (json_object_object_get_ex(config, "javascript", &javascript) &&
@@ -460,6 +461,44 @@ gboolean build_tasks_javascript_input(const struct build_tasks *tasks, const cha
     return matches(tasks->javascript, canonical, FALSE);
 }
 
+gboolean build_tasks_has_legacy_images(const struct build_tasks *tasks)
+{
+    g_autoptr(GDir) directory = g_dir_open(tasks->root, 0, NULL);
+    if (!directory)
+        return FALSE;
+    const char *name;
+    while ((name = g_dir_read_name(directory)))
+        if (g_regex_match_simple("^\\.swatch-images-[0-9a-f]{16}\\.json$", name, 0, 0))
+            return TRUE;
+    return FALSE;
+}
+
+// Run once at project startup even when image processing is disabled.
+void build_tasks_migrate_images(struct build_tasks *tasks, task_log_fn log, void *data)
+{
+    if (!build_tasks_has_legacy_images(tasks))
+        return;
+    g_autofree char *node = node_binary(tasks->runtime);
+    g_autofree char *script = g_build_filename(tasks->runtime, "images.cjs", NULL);
+    const char *argv[] = {node, script, "--migrate", NULL};
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
+        G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE);
+    g_subprocess_launcher_set_cwd(launcher, tasks->root);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) process = g_subprocess_launcher_spawnv(launcher, argv, &error);
+    g_autofree char *output = NULL, *errors = NULL;
+    if (process && g_subprocess_communicate_utf8(process, NULL, NULL, &output, &errors, &error)) {
+        g_auto(GStrv) lines = g_strsplit(output, "\n", -1);
+        for (guint i = 0; lines[i]; ++i)
+            if (*g_strchomp(lines[i])) log(lines[i], data);
+        if (g_subprocess_get_successful(process))
+            return;
+    }
+    g_autofree char *message = g_strdup_printf("Error: Перенос состояния изображений: %s",
+        error ? error->message : errors && *errors ? g_strchomp(errors) : "не удалось завершить перенос.");
+    log(message, data);
+}
+
 void build_tasks_schedule_builtin(struct build_tasks *tasks)
 {
     if (tasks->images && tasks->images->paths)
@@ -471,6 +510,7 @@ void build_tasks_schedule_builtin(struct build_tasks *tasks)
 int build_tasks_run_builtin(struct build_tasks *tasks, task_log_fn log, void *data,
                                task_cancel_fn cancelled)
 {
+    build_tasks_migrate_images(tasks, log, data);
     int result = tasks->javascript ? build_tasks_run(tasks, "javascript", log, data, cancelled) : 0;
     if (tasks->images && !(cancelled && cancelled())) {
         int status = build_tasks_run(tasks, "images", log, data, cancelled);
@@ -683,6 +723,7 @@ void build_tasks_free(struct build_tasks *tasks)
     g_ptr_array_unref(tasks->entries);
     g_main_context_unref(tasks->context);
     g_free(tasks->root);
+    g_free(tasks->runtime);
     g_free(tasks);
 }
 

@@ -156,6 +156,9 @@ jobs:
             Copy-Item doc/help-2.png "$project/art/gallery/Photo.PNG"
             $options = @{input='art'; output='out'; thumbnail=80; width=300}
             $logs = "$env:LOCALAPPDATA/Swatch"
+            python tests/image_state.py "$dir/runtime/autoprefixer/node.exe" "$dir/runtime/autoprefixer/images.cjs"
+            if ($LASTEXITCODE) { throw 'Image state migration failed' }
+            $priorState = @(Get-ChildItem "$logs/images" -Directory -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
             $before = @(Get-ChildItem $logs -Filter 'swatch-*.log' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
             $cfg = @{tray=$false; liveReload=$false; images=$options; logMaxMiB=1; logArchives=1}
             $file = "$project/swatch.json"
@@ -165,6 +168,24 @@ jobs:
             $created = @(Get-ChildItem $logs -Filter 'swatch-*.log' | Where-Object { $_.FullName -notin $before })
             if ($created.Count -ne 1) { throw 'Missing project log' }
             $historyPath = $created[0].FullName
+            $stateFolder = @(Get-ChildItem "$logs/images" -Directory | Where-Object { $_.FullName -notin $priorState })
+            if ($stateFolder.Count -ne 1) { throw 'Missing isolated image state' }
+            $manifest = @(Get-ChildItem $stateFolder[0].FullName -Filter '.swatch-images-*.json')
+            if ($manifest.Count -ne 1 -or @(Get-ChildItem $project -Force -Filter '.swatch-images-*.json').Count) { throw 'Unexpected project state' }
+            $central = $manifest[0].FullName
+            $legacy = Join-Path $project $manifest[0].Name
+            $digest = (Get-FileHash $central).Hash
+            Move-Item $central $legacy
+            $cfg.Remove('images')
+            $cfg.disabledImages = $options
+            $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
+            & "$dir/swatch.exe" --check-config -c $file
+            if ($LASTEXITCODE -or !(Test-Path $legacy) -or (Test-Path $central)) { throw 'Validation modified image state' }
+            & "$dir/swatch.exe" --once -c $file
+            if ($LASTEXITCODE -or (Test-Path $legacy) -or !(Test-Path $central) -or (Get-FileHash $central).Hash -ne $digest) { throw 'Disabled image state migration failed' }
+            $cfg.Remove('disabledImages')
+            $cfg.images = $options
+            $cfg | ConvertTo-Json -Depth 6 | Set-Content $file -Encoding utf8NoBOM
             [IO.File]::WriteAllBytes($historyPath, [byte[]]::new(1MB))
             $img = "$project/out/gallery"
             if ($LASTEXITCODE -or !(Test-Path "$img/Photo-thumb.PNG") -or (Test-Path "$img/Photo.webp")) { throw 'Unexpected default conversion' }
