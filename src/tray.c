@@ -1187,8 +1187,21 @@ struct tray *tray_start(const char *project, const char *summary, const char *co
     tray->description = g_strdup_printf("Swatch — %s", project);
     tray->summary = g_strstrip(g_strdup(summary ?: ""));
     g_strdelimit(tray->summary, "\r\n\t", ' ');
-    g_autofree char *title = *tray->summary && g_utf8_strlen(project, -1) + g_utf8_strlen(tray->summary, -1) <= 42
+    g_autofree char *title = *tray->summary
         ? g_strdup_printf("%s — %s", project, tray->summary) : g_strdup(project);
+    // Native D-Bus menu hosts do their own layout. Supply explicit line
+    // breaks at word boundaries, without dropping any of the description.
+    char *last_space = NULL;
+    glong width = 0;
+    for (char *p = title; *p; p = g_utf8_next_char(p)) {
+        if (*p == ' ')
+            last_space = p;
+        if (++width > 42 && last_space) {
+            *last_space = '\n';
+            width = last_space == p ? 0 : g_utf8_pointer_to_offset(last_space + 1, p) + 1;
+            last_space = NULL;
+        }
+    }
     g_auto(GStrv) parts = g_strsplit(title, "_", -1);
     tray->header = g_strjoinv("__", parts);
     tray->config = g_strdup(config);

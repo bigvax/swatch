@@ -24,6 +24,31 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setApplicationName("Swatch");
     app.setQuitOnLastWindowClosed(false);
+    // The shared Windows/Linux tray title must not depend on hover.
+    {
+        swatch::TrayMenu menu;
+        menu.addAction("Настройки");
+        auto *header = qobject_cast<QWidgetAction *>(menu.actions().first());
+        auto *label = header ? qobject_cast<QLabel *>(header->defaultWidget()) : nullptr;
+        check(label && !header->isEnabled(), "tray title non-interactive");
+        menu.setProject("LoL", "Сайт");
+        const int shortHeight = menu.sizeHint().height();
+        const int shortLabelHeight = label->minimumHeight();
+        check(label->text() == "<b>LoL</b> — Сайт", "tray title short");
+        const QString description = "Длинное описание & <сайта> с несколькими словами, которое не помещается в одну строку";
+        menu.setProject("LoL", description);
+        app.processEvents();
+        check(label->text() == "<b>LoL</b> — " + description.toHtmlEscaped(), "tray title full escaped description");
+        check(label->wordWrap() && label->maximumWidth() == 380 &&
+              label->minimumHeight() > shortLabelHeight, "tray title wraps");
+        check(menu.sizeHint().height() > shortHeight, "tray menu expands vertically");
+        menu.setProject("LoL", "Сайт");
+        app.processEvents();
+        check(label->minimumHeight() == shortLabelHeight && menu.sizeHint().height() == shortHeight,
+              "tray title shrinks for short description");
+        menu.setProject("LoL", QString());
+        check(label->text() == "<b>LoL</b>", "tray title empty description");
+    }
     QTimer::singleShot(20000, [] { qFatal("Wizard timeout"); });
     QDir root(QFileInfo(tmp.path()).canonicalFilePath());
     for (const auto &dir : {"swatch", "lol/src", "Первый/src", "Второй/src"})

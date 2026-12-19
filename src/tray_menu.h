@@ -33,17 +33,23 @@ public:
 
     void setProject(const QString &name, const QString &description)
     {
-        title->setToolTip(QString());
         QString text = "<b>" + name.toHtmlEscaped() + "</b>";
-        if (!description.isEmpty()) {
-            const QString suffix = " — " + description;
-            QFont bold = font();
-            bold.setBold(true);
-            if (QFontMetrics(bold).horizontalAdvance(name) + fontMetrics().horizontalAdvance(suffix) <= 360)
-                text += suffix.toHtmlEscaped();
-            title->setToolTip("<qt>" + description.toHtmlEscaped() + "</qt>");
-        }
+        if (!description.isEmpty())
+            text += (" — " + description).toHtmlEscaped();
+
+        // Keep short headers on one line and wrap the rest at the old
+        // 360 px text limit (plus the label's horizontal margins).
+        title->setMinimumSize(0, 0);
+        title->setWordWrap(false);
         title->setText(text);
+        const int width = qMin(title->sizeHint().width(), 380);
+        title->setMaximumWidth(380);
+        title->setWordWrap(true);
+        // QMenu lays out QWidgetAction items using their size hints rather
+        // than height-for-width. Reserve the full wrapped height explicitly.
+        title->setMinimumSize(width, title->heightForWidth(width));
+        // Notify QMenu that the existing action's geometry may have changed.
+        actions().first()->setText(name + (description.isEmpty() ? QString() : " — " + description));
     }
 
 private:
