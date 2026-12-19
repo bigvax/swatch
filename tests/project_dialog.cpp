@@ -269,6 +269,21 @@ int main(int argc, char **argv)
         check(stringValue(member(obj,"description")) == (mode == 1 ? "Original" : "Edited"), "source");
     }
     check(readSettingsFile(source, error) == data, "source unchanged");
+    QTimer::singleShot(100, [&] {
+        auto *dialog = qobject_cast<QDialog *>(app.activeModalWidget());
+        check(dialog, "tray picker");
+        auto *tree = dialog->findChild<QTreeWidget *>();
+        check(tree && tree->topLevelItemCount() == 3, "tray picker projects");
+        bool currentDisabled = false;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            auto *item = tree->topLevelItem(i);
+            if (item->data(0, ProjectAliasRole).toString() == "lol")
+                currentDisabled = item->isDisabled();
+        }
+        check(currentDisabled && tree->currentItem() && !tree->currentItem()->isDisabled(), "current project");
+        dialog->reject();
+    });
+    check(pickTrayProject(source).isEmpty(), "cancel tray switch");
     // Existing-project import stages the entire template, retains the project
     // identity, and only writes on explicit save.
     putFile(root.filePath("lol/src/site.scss"), "body {color:red;}");

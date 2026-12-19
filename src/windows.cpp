@@ -81,7 +81,7 @@ struct LiveSettings {
 struct Project {
     QString config;
     QString directory;
-    QString name;
+    QString name, description;
     QString watch;
     LiveSettings scssFilter;
     QString style;
@@ -275,6 +275,7 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
         return false;
     }
     data.name = stringValue(field("name"), alias.isEmpty() ? QString("Swatch") : alias);
+    data.description = stringValue(field("description")).simplified();
     data.builtin = field("javascript") || field("images");
     if (field("javascript"))
         data.javascriptEntry = absolutePath(data.directory, stringValue(member(field("javascript"), "entry")));
@@ -699,7 +700,9 @@ QString chooseProject()
         layout->addWidget(new QLabel("Проекты Swatch"));
         auto *projects = new QTreeWidget;
         layout->addWidget(projects, 1);
-        populateProjectPicker(projects, projectSamples(), false);
+        bool showEmpty;
+        const auto entries = projectSamples(&showEmpty);
+        populateProjectPicker(projects, entries, !showEmpty);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Cancel)->setText("Закрыть");
         auto *start = buttons->addButton("Запустить", QDialogButtonBox::AcceptRole);
@@ -749,6 +752,13 @@ void writeProjectLog(const QString &path, const QString &message, const LogLimit
 class Watcher : public QObject
 {
 public:
+    struct Selection {
+        Project project;
+        QString alias, key;
+        std::unique_ptr<QLockFile> lock;
+    };
+    Selection next;
+
     Watcher(Project project, const QString &alias, const QString &key)
         : project(std::move(project)), alias(alias), key(key)
     {
@@ -827,6 +837,38 @@ public:
                     pageTimer.start();
             }
         });
+        menu.setToolTipsVisible(true);
+        heading = menu.addAction(QString());
+        auto font = menu.font();
+        font.setBold(true);
+        heading->setFont(font);
+        heading->setEnabled(false);
+        menu.addAction(swatch::breezeIcon("document-open"), "Выбор проекта", this, [this] {
+            if (editor.state() != QProcess::NotRunning) {
+                QMessageBox::information(nullptr, "Выбор проекта", "Сначала закрой настройки текущего проекта.");
+                return;
+            }
+            const auto selected = pickTrayProject(this->project.config);
+            if (selected.isEmpty()) return;
+            const auto path = QFileInfo(configFor(selected)).canonicalFilePath();
+            const auto newKey = projectKey(path);
+            if (newKey == this->key) return;
+            auto lock = std::make_unique<QLockFile>(statePath(newKey + ".lock"));
+            lock->setStaleLockTime(0);
+            if (!lock->tryLock()) {
+                QMessageBox::warning(nullptr, "Выбор проекта", "Проект уже запущен или занят другим процессом.");
+                return;
+            }
+            Project target;
+            QString error;
+            if (!parseProject(path, selected, target, error)) {
+                reportError(error);
+                return;
+            }
+            next = {std::move(target), selected, newKey, std::move(lock)};
+            QCoreApplication::quit();
+        });
+        menu.addSeparator();
         toggle = menu.addAction("Приостановить наблюдение", this, [this] {
             if (running)
                 pause();
@@ -1218,7 +1260,15 @@ private:
     void updateTray()
     {
         tray.setIcon(QIcon(QCoreApplication::applicationDirPath() + (running ? "/icons/icon.svg" : "/icons/swatch-s.svg")));
-        tray.setToolTip("Swatch — " + project.name + (running ? "\nНаблюдение запущено" : "\nНаблюдение приостановлено"));
+        QString title = project.name;
+        const QString details = project.description.isEmpty() ? QString() : "\n" + project.description;
+        const QString full = title + " — " + project.description;
+        if (!details.isEmpty() && QFontMetrics(heading->font()).horizontalAdvance(full) <= 340)
+            title = full;
+        heading->setText(title.replace("&", "&&"));
+        heading->setToolTip((project.name + details).toHtmlEscaped().replace("\n", "<br>"));
+        tray.setToolTip("Swatch — " + project.name + details +
+                        (running ? "\nНаблюдение запущено" : "\nНаблюдение приостановлено"));
         toggle->setText(running ? "Приостановить наблюдение" : "Возобновить наблюдение");
         toggle->setIcon(swatch::breezeIcon(running ? "media-playback-stopped" : "media-playback-playing"));
         browser->setVisible(preview != nullptr);
@@ -1296,6 +1346,7 @@ private:
     QByteArray buildDiagnostics;
     QMenu menu;
     QSystemTrayIcon tray;
+    QAction *heading = nullptr;
     QAction *toggle = nullptr;
     QAction *browser = nullptr;
     QLocalServer server;
@@ -1490,21 +1541,26 @@ int main(int argc, char **argv)
     QFileInfo state(statePath(key + ".lock"));
     if (!QDir().mkpath(state.absolutePath()))
         return 1;
-    QLockFile lock(state.absoluteFilePath());
-    lock.setStaleLockTime(0);
-    if (!lock.tryLock()) {
+    auto lock = std::make_unique<QLockFile>(state.absoluteFilePath());
+    lock->setStaleLockTime(0);
+    if (!lock->tryLock()) {
         if (!contact(key, cli.isSet("restart") ? "reload" : "settings")) {
             QMessageBox::warning(nullptr, "Swatch", "Проект уже запускается или занят другим процессом.");
             return 1;
         }
         return 0;
     }
-    QLocalServer::removeServer(key);
     QApplication::setQuitOnLastWindowClosed(false);
-    Watcher watcher(std::move(project), alias, key);
-    if (!watcher.start()) {
-        QMessageBox::warning(nullptr, "Swatch", "Не удалось запустить наблюдение за проектом.");
-        return 1;
+    Watcher::Selection current{std::move(project), alias, key, std::move(lock)};
+    for (;;) {
+        QLocalServer::removeServer(current.key);
+        Watcher watcher(std::move(current.project), current.alias, current.key);
+        if (!watcher.start()) {
+            QMessageBox::warning(nullptr, "Swatch", "Не удалось запустить наблюдение за проектом.");
+            return 1;
+        }
+        const int result = app->exec();
+        if (!watcher.next.lock) return result;
+        current = std::move(watcher.next);
     }
-    return app->exec();
 }

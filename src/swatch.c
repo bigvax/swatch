@@ -1294,7 +1294,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
         }
         if (descriptors[2].revents & POLLIN) {
             *action = tray_read(tray);
-            if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT || *action == TRAY_APPLY_SETTINGS)
+            if (*action == TRAY_STOP || *action == TRAY_RESTART || *action == TRAY_EXIT || *action == TRAY_APPLY_SETTINGS || *action == TRAY_SWITCH)
                 break;
         }
         if ((descriptors[0].revents & POLLIN) && !process_events(&scss, directory, NULL, false, &scss_at, scss_changes, config, excluded)) {
@@ -1532,7 +1532,7 @@ static enum tray_action wait_in_tray(struct tray *tray)
             return TRAY_EXIT;
         if (descriptors[0].revents & POLLIN) {
             enum tray_action action = tray_read(tray);
-            if (action == TRAY_START || action == TRAY_EXIT || action == TRAY_APPLY_SETTINGS)
+            if (action == TRAY_START || action == TRAY_EXIT || action == TRAY_APPLY_SETTINGS || action == TRAY_SWITCH)
                 return action;
         }
     }
@@ -1540,7 +1540,7 @@ static enum tray_action wait_in_tray(struct tray *tray)
 }
 
 static bool interactive(json_object *config, char *root, const char *project,
-                        const char *config_path, const char *fallback, struct live_settings *live, bool *apply_settings,
+                        const char *config_path, const char *fallback, struct live_settings *live, bool *apply_settings, char **next_project,
                         char *base, struct build_tasks *tasks)
 {
     json_object *option = member(config, "tray");
@@ -1557,7 +1557,7 @@ static bool interactive(json_object *config, char *root, const char *project,
     g_autofree char *icons = bundled_path("icons");
     g_autofree char *log_path = service ? history_path(unit) : NULL;
     struct tray *tray = (!option || json_object_get_boolean(option)) ?
-        tray_start(project, config_path, fallback, live->port, service ? unit : NULL, service ? log_path : history.path, icons) : NULL;
+        tray_start(project, string(config, "description"), config_path, fallback, live->port, service ? unit : NULL, service ? log_path : history.path, icons) : NULL;
 
     enum tray_action action;
     bool ok;
@@ -1570,6 +1570,16 @@ static bool interactive(json_object *config, char *root, const char *project,
             tray_update(tray, false, false);
             puts("Наблюдение остановлено.");
             action = wait_in_tray(tray);
+        }
+        if (action == TRAY_SWITCH && ok && !stopped) {
+            g_autofree char *selected = tray_take_selection(tray);
+            // The old listener is closed. A systemd unit belongs to one config only.
+            if (!selected)
+                action = TRAY_START;
+            else if (!service)
+                *next_project = g_steal_pointer(&selected);
+            else if (run((char *[]){"/proc/self/exe", "--start", "--", selected, NULL}) != 0)
+                action = TRAY_START;
         }
     } while (ok && !stopped && (action == TRAY_START || action == TRAY_RESTART));
 
@@ -1779,6 +1789,7 @@ int main(int argc, char **argv)
         fail(task_error);
     int result;
     bool apply_settings = false;
+    g_autofree char *next_project = NULL;
     if (action == RUN_TASK) {
         struct history history = {0};
         // A settings snapshot should log under the original project.
@@ -1808,7 +1819,7 @@ int main(int argc, char **argv)
             result = init_project(alias, directory, config);
         else if (action == FOREGROUND)
             result = interactive(config, root, project, absolute, fallback ?: "Swatch", &live,
-                                 &apply_settings, resolved_base, tasks) ? EXIT_SUCCESS : EXIT_FAILURE;
+                                 &apply_settings, &next_project, resolved_base, tasks) ? EXIT_SUCCESS : EXIT_FAILURE;
         else
             result = background(action, absolute, project, alias, compiler);
         free_settings(&live);
@@ -1817,6 +1828,11 @@ int main(int argc, char **argv)
     json_object_put(config);
     free(root);
     free(directory);
+    if (next_project && !stopped) {
+        execl("/proc/self/exe", "swatch", "--", next_project, (char *)NULL);
+        perror("Swatch");
+        result = restart_current(absolute, fallback ?: "Swatch", compiler);
+    }
     if (apply_settings && !stopped)
         result = restart_current(absolute, fallback ?: "Swatch", compiler);
     free(absolute);

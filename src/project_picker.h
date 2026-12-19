@@ -1,6 +1,12 @@
 #pragma once
 
 #include "project_template.h"
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QHeaderView>
 #include <QTreeWidget>
 
@@ -62,6 +68,79 @@ inline void populateProjectPicker(QTreeWidget *projects, const QMap<QString, QSt
     projects->sortItems(0, Qt::AscendingOrder);
     if (projects->topLevelItemCount())
         projects->setCurrentItem(projects->topLevelItem(0));
+}
+
+inline bool runSettingsCommand(const QStringList &args, const QString &fallback, QString &error)
+{
+    QProcess validator;
+    hideConsoleWindow(validator);
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("SWATCH_SERVICE_PROJECT", fallback);
+    validator.setProcessEnvironment(environment);
+    validator.start(applicationFile("swatch"), args);
+    if (!validator.waitForFinished(5000)) {
+        if (validator.state() != QProcess::NotRunning) {
+            validator.kill();
+            validator.waitForFinished();
+        }
+        error = "Не удалось проверить настройки Swatch.";
+        return false;
+    }
+    if (validator.exitStatus() == QProcess::NormalExit && validator.exitCode() == 0)
+        return true;
+    error = QString::fromUtf8(validator.readAllStandardError()).trimmed();
+    if (error.isEmpty())
+        error = "Проверка настроек завершилась с ошибкой.";
+    return false;
+}
+
+inline QString pickTrayProject(const QString &current)
+{
+    QDialog dialog;
+    dialog.setWindowTitle("Выбор проекта");
+    dialog.setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + "/icons/icon.svg"));
+    dialog.resize(640, 320);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *projects = new QTreeWidget;
+    layout->addWidget(projects);
+    populateProjectPicker(projects, projectSamples());
+    QTreeWidgetItem *first = nullptr;
+    for (int i = 0; i < projects->topLevelItemCount(); ++i) {
+        auto *item = projects->topLevelItem(i);
+        if (QFileInfo(item->data(0, ProjectConfigRole).toString()) == QFileInfo(current)) {
+            item->setText(0, item->text(0) + " (текущий)");
+            item->setDisabled(true);
+        } else if (!first) {
+            first = item;
+        }
+    }
+    projects->setCurrentItem(first);
+    if (!first)
+        layout->insertWidget(0, new QLabel("Нет других проектов со swatch.json."));
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Cancel)->setText("Отмена");
+    auto *select = buttons->addButton("Переключить", QDialogButtonBox::AcceptRole);
+    select->setEnabled(first != nullptr);
+    select->setDefault(true);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(projects, &QTreeWidget::itemDoubleClicked, select, &QPushButton::click);
+    QString chosen;
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        auto *item = projects->currentItem();
+        if (!item || item->isDisabled()) return;
+        const QString alias = item->data(0, ProjectAliasRole).toString();
+        QString error;
+        if (!runSettingsCommand({"--check-config", "--", alias}, alias, error)) {
+            QMessageBox message(QMessageBox::Warning, "Выбор проекта", error, QMessageBox::Ok, &dialog);
+            message.setTextFormat(Qt::PlainText);
+            message.exec();
+            return;
+        }
+        chosen = alias;
+        dialog.accept();
+    });
+    return dialog.exec() == QDialog::Accepted ? chosen : QString();
 }
 
 } // namespace swatch

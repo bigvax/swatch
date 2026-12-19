@@ -1,8 +1,8 @@
-# Swatch 0.3.40
+# Swatch 0.3.41
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.40](https://github.com/bigvax/swatch/releases/tag/v0.3.40) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.41](https://github.com/bigvax/swatch/releases/tag/v0.3.41) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -23,9 +23,9 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.40/swatch-0.3.40-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.41/swatch-0.3.41-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.40/swatch-0.3.40-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.41/swatch-0.3.41-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -83,7 +83,8 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 В Linux окно проектов по умолчанию показывает записи без `swatch.json` серым.
 При открытии такой записи Swatch предложит создать конфиг в папке проекта.
 Чтобы скрыть эти записи, добавь поле `"showEmptyProjects": false` в корень
-активного `projects.json` и открой окно заново. Значение `true` возвращает полный список.
+активного `projects.json` и открой окно заново. Если есть пользовательский
+список, изменяй параметр в нём. Значение рядом с программой в этом случае игнорируется. Значение `true` возвращает полный список.
 
 Остановка наблюдения — `Ctrl+C`.
 Полная справка — `./build/swatch --help` или `./build/swatch -h`.
@@ -142,7 +143,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.40-1_amd64.deb
+sudo apt install ./swatch-site_0.3.41-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -322,6 +323,8 @@ Swatch и удаляет его архивы. Внешние журналы syst
 В Linux история фоновой службы хранится в журнале
 systemd. При запуске в терминале Swatch сохраняет вывод и ошибки
 в `$XDG_STATE_HOME/swatch/` (по умолчанию `~/.local/state/swatch/`).
+
+В [меню трея](help.md#трей-и-журнал) открой «Выбор проекта». Swatch проверит выбранную конфигурацию перед остановкой текущего наблюдения. При запуске через systemd Swatch передаёт наблюдение службе выбранного проекта. Для переключения доступны только зарегистрированные проекты со `swatch.json`, независимо от значения `showEmptyProjects`.
 
 Значок приложения из `src/icons/icon.svg` используется в трее и в окне
 журнала. Swatch формирует значки для трея размером 16, 22, 24 и 32 пикселя из SVG.

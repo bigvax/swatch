@@ -834,30 +834,6 @@ bool writeExistingSettings(const QString &path, const QByteArray &original, cons
 }
 #endif
 
-bool runSettingsCommand(const QStringList &args, const QString &fallback, QString &error)
-{
-    QProcess validator;
-    hideConsoleWindow(validator);
-    auto environment = QProcessEnvironment::systemEnvironment();
-    environment.insert("SWATCH_SERVICE_PROJECT", fallback);
-    validator.setProcessEnvironment(environment);
-    validator.start(applicationFile("swatch"), args);
-    if (!validator.waitForFinished(5000)) {
-        if (validator.state() != QProcess::NotRunning) {
-            validator.kill();
-            validator.waitForFinished();
-        }
-        error = "Не удалось проверить настройки Swatch.";
-        return false;
-    }
-    if (validator.exitStatus() == QProcess::NormalExit && validator.exitCode() == 0)
-        return true;
-    error = QString::fromUtf8(validator.readAllStandardError()).trimmed();
-    if (error.isEmpty())
-        error = "Проверка настроек завершилась с ошибкой.";
-    return false;
-}
-
 class SettingsDialog : public QDialog
 {
 public:
@@ -3089,6 +3065,12 @@ int main(int argc, char **argv)
     QApplication app(qtArgc, qtArgs);
 #endif
     app.setApplicationName("Swatch");
+#ifdef Q_OS_LINUX
+    if (arguments.size() == 3 && arguments[1] == "--pick-project") {
+        const auto choice = pickTrayProject(arguments[2]).toUtf8();
+        return fwrite(choice.constData(), 1, choice.size(), stdout) == size_t(choice.size()) ? 0 : 1;
+    }
+#endif
 #ifdef Q_OS_LINUX
     const XfceTheme theme;
 #endif
