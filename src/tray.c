@@ -79,7 +79,7 @@ struct tray {
     struct menu_icon menu_icons[MENU_ICON_COUNT];
     char *app_icons[STATE_ICON_COUNT], *info_icon, *error_icon, *notification_owner, *watcher_owner;
     char *icons, *header, *summary, *selection;
-    GSubprocess *picker;
+    GSubprocess *picker, *popup;
     struct breeze_palette palette;
     bool palette_loaded;
 
@@ -116,6 +116,9 @@ static const char *status_text(const struct tray *tray)
     return running(tray) ? "Наблюдение запущено" : "Наблюдение остановлено";
 }
 
+static bool desktop_matches(const char *name, const char *alternate);
+static void show_popup(struct tray *tray, GVariant *parameters);
+
 static GVariant *item_property(GDBusConnection *connection, const char *sender, const char *path,
                                const char *interface, const char *name, GError **error, gpointer data)
 {
@@ -146,7 +149,7 @@ static GVariant *item_property(GDBusConnection *connection, const char *sender, 
     if (g_str_equal(name, "WindowId"))
         return g_variant_new_int32(0);
     if (g_str_equal(name, "Menu"))
-        return g_variant_new_object_path(MENU_PATH);
+        return g_variant_new_object_path(desktop_matches("KDE", NULL) ? "/NO_DBUSMENU" : MENU_PATH);
     if (g_str_equal(name, "ItemIsMenu"))
         return g_variant_new_boolean(false);
     if (g_str_equal(name, "IconPixmap"))
@@ -393,7 +396,9 @@ static void item_call(GDBusConnection *connection, const char *sender, const cha
     (void)interface;
     (void)parameters;
     struct tray *tray = data;
-    if (g_str_equal(method, "Activate") && (tray->state & PROXY_READY))
+    if (g_str_equal(method, "ContextMenu"))
+        show_popup(tray, parameters);
+    else if (g_str_equal(method, "Activate") && (tray->state & PROXY_READY))
         open_site(tray);
     g_dbus_method_invocation_return_value(reply, NULL);
 }
@@ -435,33 +440,40 @@ static void menu_layout_updated(struct tray *tray)
                                  g_variant_new("(ui)", ++tray->revision, ROOT), NULL);
 }
 
-static GVariant *entry_property(const struct tray *tray, int id, const char *name)
+static const char *const menu_names[MENU_ICON_COUNT] = {
+        [PROJECT_TITLE] = "folder-open", [PICK_PROJECT] = "project-open", [TOGGLE] = "media-playback-stopped", [PLAY_MENU_ICON] = "media-playback-playing",
+        [RESTART] = "view-refresh", [BROWSER] = "globe", [SETTINGS] = "configure",
+        [HISTORY] = "view-list-text", [HELP] = "help-about", [QUIT] = "application-exit",
+    };
+
+static const char *menu_label(const struct tray *tray, int id)
 {
-    if (id == ROOT)
-        return g_str_equal(name, "children-display") ? g_variant_new_string("submenu") : NULL;
-    if (id == PROJECT_TITLE) {
-        if (g_str_equal(name, "label")) return g_variant_new_string(tray->header);
-        if (g_str_equal(name, "enabled")) return g_variant_new_boolean(false);
-        if (g_str_equal(name, "tooltip") && *tray->summary) return g_variant_new_string(tray->summary);
-        return NULL;
-    }
-    if (id == SEPARATOR || id == PROJECT_SEPARATOR)
-        return g_str_equal(name, "type") ? g_variant_new_string("separator") : NULL;
     const char *labels[MENU_COUNT] = {
-        [PICK_PROJECT] = "Выбор проекта",
+        [PROJECT_TITLE] = tray->header, [PICK_PROJECT] = "Выбор проекта",
         [TOGGLE] = running(tray) ? "Остановить" : "Запустить", [RESTART] = "Перезапустить",
         [BROWSER] = "Открыть сайт", [SETTINGS] = "Настройки", [HISTORY] = "Журнал проекта",
         [HELP] = "О программе", [QUIT] = "Выход"
     };
+    return labels[id];
+}
+
+static GVariant *entry_property(const struct tray *tray, int id, const char *name)
+{
+    if (id == ROOT)
+        return g_str_equal(name, "children-display") ? g_variant_new_string("submenu") : NULL;
+    if (id == PROJECT_TITLE && g_str_equal(name, "tooltip") && *tray->summary)
+        return g_variant_new_string(tray->summary);
+    if (id == SEPARATOR || id == PROJECT_SEPARATOR)
+        return g_str_equal(name, "type") ? g_variant_new_string("separator") : NULL;
     static const char *const theme_icons[MENU_ICON_COUNT] = {
-        [PICK_PROJECT] = "document-open", [TOGGLE] = STOP_ICON, [PLAY_MENU_ICON] = PLAY_ICON, [RESTART] = "view-refresh",
+        [PROJECT_TITLE] = "folder-open", [PICK_PROJECT] = "project-open", [TOGGLE] = STOP_ICON, [PLAY_MENU_ICON] = PLAY_ICON, [RESTART] = "view-refresh",
         [BROWSER] = URL_ICON, [SETTINGS] = "configure", [HISTORY] = "view-list-text",
         [HELP] = "help-about", [QUIT] = "application-exit"
     };
-    if (id < 0 || id >= MENU_COUNT || !labels[id])
+    if (id < 0 || id >= MENU_COUNT || !menu_label(tray, id))
         return NULL;
     if (g_str_equal(name, "label"))
-        return g_variant_new_string(labels[id]);
+        return g_variant_new_string(menu_label(tray, id));
     int index = id == TOGGLE && !running(tray) ? PLAY_MENU_ICON : id;
     const struct menu_icon *icon = &tray->menu_icons[index];
     if (g_str_equal(name, "icon-name"))
@@ -469,7 +481,8 @@ static GVariant *entry_property(const struct tray *tray, int id, const char *nam
     if (g_str_equal(name, "icon-data") && icon->png)
         return g_variant_new_from_bytes(G_VARIANT_TYPE("ay"), icon->png, TRUE);
     if (g_str_equal(name, "enabled"))
-        return g_variant_new_boolean(menu_enabled(tray, id));
+        // Keep the title readable. The event handler still rejects clicks on it.
+        return g_variant_new_boolean(id == PROJECT_TITLE || menu_enabled(tray, id));
     return NULL;
 }
 
@@ -499,7 +512,7 @@ static void menu_icon_properties_updated(struct tray *tray)
     g_variant_builder_init(&removed, G_VARIANT_TYPE("a(ias)"));
     const char *names[] = {"icon-name", "icon-data"};
     g_autoptr(GVariant) requested = g_variant_ref_sink(g_variant_new_strv(names, G_N_ELEMENTS(names)));
-    for (int id = PICK_PROJECT; id < MENU_COUNT; ++id) {
+    for (int id = PROJECT_TITLE; id < MENU_COUNT; ++id) {
         if (id == SEPARATOR || id == PROJECT_SEPARATOR)
             continue;
         GVariant *properties = entry_properties(tray, id, requested);
@@ -589,6 +602,47 @@ static bool activate(struct tray *tray, gint id, const char *event)
             fprintf(stderr, "Swatch: не удалось передать команду из меню.\n");
     }
     return true;
+}
+
+static void popup_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    struct tray *tray = data;
+    GSubprocess *popup = G_SUBPROCESS(source);
+    if (g_subprocess_wait_finish(popup, result, NULL) && g_subprocess_get_if_exited(popup)) {
+        int id = PICK_PROJECT + g_subprocess_get_exit_status(popup) - 10;
+        if (id >= PICK_PROJECT && id < MENU_COUNT)
+            activate(tray, id, "clicked");
+    }
+    g_clear_object(&tray->popup);
+}
+
+static void show_popup(struct tray *tray, GVariant *parameters)
+{
+    if (tray->popup) return;
+    int x, y;
+    g_variant_get(parameters, "(ii)", &x, &y);
+    g_autofree char *editor = g_build_filename(tray->icons, "..", "swatch-settings", NULL);
+    g_autofree char *px = g_strdup_printf("%d", x);
+    g_autofree char *py = g_strdup_printf("%d", y);
+    const char *args[7 + 3 * MENU_COUNT] = {editor, "--tray-menu", px, py,
+                                            tray->name + strlen("swatch-"), tray->summary};
+    int n = 6;
+    for (int id = PICK_PROJECT; id < MENU_COUNT; ++id) {
+        const char *label = menu_label(tray, id);
+        args[n++] = label ? label : "";
+        args[n++] = label ? menu_names[id == TOGGLE && !running(tray) ? PLAY_MENU_ICON : id] : "";
+        args[n++] = menu_enabled(tray, id) ? "1" : "0";
+    }
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+    // Standalone Wayland popups have no parent surface to anchor to.
+    if (g_getenv("WAYLAND_DISPLAY") && g_getenv("DISPLAY"))
+        g_subprocess_launcher_setenv(launcher, "QT_QPA_PLATFORM", "xcb", TRUE);
+    g_autoptr(GError) error = NULL;
+    tray->popup = g_subprocess_launcher_spawnv(launcher, args, &error);
+    if (tray->popup)
+        g_subprocess_wait_async(tray->popup, NULL, popup_done, tray);
+    else
+        fprintf(stderr, "Swatch: %s\n", error->message);
 }
 
 static void menu_call(GDBusConnection *connection, const char *sender, const char *path,
@@ -882,6 +936,11 @@ static void *serve_tray(void *data)
             }
         }
         g_main_loop_run(tray->loop);
+        if (tray->popup) {
+            g_subprocess_force_exit(tray->popup);
+            while (tray->popup)
+                g_main_context_iteration(tray->context, TRUE);
+        }
         if (tray->picker) {
             g_subprocess_force_exit(tray->picker);
             while (tray->picker)
@@ -1052,17 +1111,13 @@ static void reload_menu_icons(struct tray *tray)
     void *library = open_icon_renderer(&renderer);
     const bool compact = desktop_matches("GNOME", NULL);
     g_autofree char *directory = g_build_filename(tray->icons, "breeze", compact ? "16" : "22", NULL);
-    const char *menu_names[MENU_ICON_COUNT] = {
-        [PICK_PROJECT] = "document-open.svg", [TOGGLE] = "media-playback-stopped.svg", [PLAY_MENU_ICON] = "media-playback-playing.svg",
-        [RESTART] = "view-refresh.svg", [BROWSER] = "globe.svg", [SETTINGS] = "configure.svg",
-        [HISTORY] = "view-list-text.svg", [HELP] = "help-about.svg", [QUIT] = "application-exit.svg",
-    };
     for (size_t i = 0; i < MENU_ICON_COUNT; i++) {
         if (!menu_names[i])
             continue;
         struct menu_icon *icon = &tray->menu_icons[i];
         g_clear_pointer(&icon->png, g_bytes_unref);
-        g_autofree char *path = icon_path(directory, menu_names[i]);
+        g_autofree char *file = g_strconcat(menu_names[i], ".svg", NULL);
+        g_autofree char *path = icon_path(directory, file);
         icon->png = render_menu_png(&renderer, path, compact ? 32 : 44, &palette);
     }
     if (library)

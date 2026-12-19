@@ -10,6 +10,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QMenu>
+#include "tray_menu.h"
+#include <QCursor>
 #include <QSet>
 #include <QCryptographicHash>
 #include <QDialog>
@@ -3049,6 +3051,30 @@ void projectsWindow()
 
 } // namespace
 
+#ifdef Q_OS_LINUX
+static int trayMenu(const QStringList &args)
+{
+    swatch::TrayMenu menu;
+    menu.setProject(args[4], args[5]);
+    // Return row index + 10, reserving low exit codes for cancellation and errors.
+    for (int i = 6; i + 2 < args.size(); i += 3) {
+        if (args[i].isEmpty()) {
+            menu.addSeparator();
+            continue;
+        }
+        auto *action = menu.addAction(swatch::breezeIcon(args[i+1]), args[i]);
+        action->setEnabled(args[i+2] == "1");
+        action->setIconVisibleInMenu(true);
+        action->setData(10 + (i - 6) / 3);
+    }
+    QPoint pos(args[2].toInt(), args[3].toInt());
+    if (pos.isNull() || pos == QPoint(-1, -1) || QApplication::platformName() == "xcb")
+        pos = QCursor::pos();
+    auto *selected = menu.exec(pos);
+    return selected ? selected->data().toInt() : 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc == 2 && QByteArray(argv[1]) == "--fetch-release")
@@ -3066,6 +3092,8 @@ int main(int argc, char **argv)
 #endif
     app.setApplicationName("Swatch");
 #ifdef Q_OS_LINUX
+    if (arguments.size() >= 9 && arguments[1] == "--tray-menu")
+        return trayMenu(arguments);
     if (arguments.size() == 3 && arguments[1] == "--pick-project") {
         const auto choice = pickTrayProject(arguments[2]).toUtf8();
         return fwrite(choice.constData(), 1, choice.size(), stdout) == size_t(choice.size()) ? 0 : 1;

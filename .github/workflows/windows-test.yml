@@ -123,7 +123,7 @@ jobs:
               if ((Get-FileHash "doc/$file").Hash -ne (Get-FileHash "$dir/runtime/doc/$file").Hash) { throw $file }
             }
             foreach ($size in 16,22) {
-              foreach ($icon in 'folder-pictures','document-import') {
+              foreach ($icon in 'folder-pictures','document-import','project-open') {
                 $file = "icons/breeze/$size/$icon.svg"
                 if ((Get-FileHash "src/$file").Hash -ne (Get-FileHash "$dir/runtime/$file").Hash) { throw $file }
               }

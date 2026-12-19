@@ -1,8 +1,8 @@
-# Swatch 0.3.41
+# Swatch 0.3.42
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.41](https://github.com/bigvax/swatch/releases/tag/v0.3.41) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.42](https://github.com/bigvax/swatch/releases/tag/v0.3.42) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -23,9 +23,9 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.41/swatch-0.3.41-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.41/swatch-0.3.41-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -64,8 +64,8 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 Основной бинарник использует системные libcurl и GLib/GIO (пакеты `libcurl4t64` и
 `libglib2.0-0t64` в Kubuntu). Для окон настроек и журнала нужны Qt 6 Widgets и Qt 6 SVG
 (пакеты `libqt6widgets6` и `libqt6svg6`, для Wayland — `qt6-wayland`).
-Значки Breeze в окнах используют цвета текущей палитры Qt. Меню трея
-использует цвета KDE или оформление рабочего стола из XDG Desktop Portal.
+Значки Breeze в окнах используют цвета текущей палитры Qt. В KDE Plasma и Windows Swatch открывает собственное меню Qt. Цвета заголовка зависят от темы. Подробнее об оформлении см. в [справке](help.md#трей-и-журнал).
+В других окружениях Linux системное меню трея использует цвета KDE или оформление рабочего стола из XDG Desktop Portal.
 Без портала Swatch учитывает тему GTK или Xfce. Для растеризации SVG в меню
 нужен GdkPixbuf с SVG-загрузчиком (`librsvg2-common`). Если он недоступен,
 панель выбирает значки из системной темы.
@@ -143,7 +143,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.41-1_amd64.deb
+sudo apt install ./swatch-site_0.3.42-1_amd64.deb
 /usr/bin/swatch --help
 ```
 

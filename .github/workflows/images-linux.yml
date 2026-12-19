@@ -44,7 +44,7 @@ jobs:
           done
           for dir in /tmp/swatch/build /tmp/deb/usr/lib/swatch-site; do
             for size in 16 22; do
-              for icon in folder-pictures document-import; do
+              for icon in folder-pictures document-import project-open; do
                 cmp "src/icons/breeze/$size/$icon.svg" "$dir/icons/breeze/$size/$icon.svg"
               done
             done

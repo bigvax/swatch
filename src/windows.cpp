@@ -32,6 +32,7 @@ extern "C" {
 #include <QLocalSocket>
 #include <QLockFile>
 #include <QMenu>
+#include "tray_menu.h"
 #include <QMessageBox>
 #include <QProcess>
 #include <QSaveFile>
@@ -838,12 +839,7 @@ public:
             }
         });
         menu.setToolTipsVisible(true);
-        heading = menu.addAction(QString());
-        auto font = menu.font();
-        font.setBold(true);
-        heading->setFont(font);
-        heading->setEnabled(false);
-        menu.addAction(swatch::breezeIcon("document-open"), "Выбор проекта", this, [this] {
+        menu.addAction(swatch::breezeIcon("project-open"), "Выбор проекта", this, [this] {
             if (editor.state() != QProcess::NotRunning) {
                 QMessageBox::information(nullptr, "Выбор проекта", "Сначала закрой настройки текущего проекта.");
                 return;
@@ -1260,13 +1256,8 @@ private:
     void updateTray()
     {
         tray.setIcon(QIcon(QCoreApplication::applicationDirPath() + (running ? "/icons/icon.svg" : "/icons/swatch-s.svg")));
-        QString title = project.name;
+        menu.setProject(project.name, project.description);
         const QString details = project.description.isEmpty() ? QString() : "\n" + project.description;
-        const QString full = title + " — " + project.description;
-        if (!details.isEmpty() && QFontMetrics(heading->font()).horizontalAdvance(full) <= 340)
-            title = full;
-        heading->setText(title.replace("&", "&&"));
-        heading->setToolTip((project.name + details).toHtmlEscaped().replace("\n", "<br>"));
         tray.setToolTip("Swatch — " + project.name + details +
                         (running ? "\nНаблюдение запущено" : "\nНаблюдение приостановлено"));
         toggle->setText(running ? "Приостановить наблюдение" : "Возобновить наблюдение");
@@ -1344,9 +1335,8 @@ private:
     struct php_log_watch phpWatch{};
     QProcess worker, editor;
     QByteArray buildDiagnostics;
-    QMenu menu;
+    swatch::TrayMenu menu;
     QSystemTrayIcon tray;
-    QAction *heading = nullptr;
     QAction *toggle = nullptr;
     QAction *browser = nullptr;
     QLocalServer server;
