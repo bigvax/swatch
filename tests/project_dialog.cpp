@@ -39,7 +39,7 @@ int main(int argc, char **argv)
 #else
     const auto registry = root.filePath("swatch/projects.json");
 #endif
-    const auto data = QByteArray(R"({"name":"lol","watch":"src","targets":{"src/site.scss":"css/site.css"},"description":"Original","liveReload":{"proxy":"http://lol","port":8088,"watch":".","extensions":[".css"],"lan":true,"cssMode":"styles"},"logMaxRows":900,"extra":123,"tasks":{"hello":{"command":["echo","ok"]}}})").replace("src/site.scss", root.filePath("lol/src/site.scss").toUtf8());
+    const auto data = QByteArray(R"({"name":"lol","watch":"src","targets":{"src/site.scss":"css/site.css"},"description":"Original","notifications":true,"liveReload":{"proxy":"http://lol","port":8088,"watch":".","extensions":[".css"],"lan":true,"cssMode":"styles"},"logMaxRows":900,"extra":123,"tasks":{"hello":{"command":["echo","ok"]}}})").replace("src/site.scss", root.filePath("lol/src/site.scss").toUtf8());
     putFile(source, data);
     putFile(registry, "{\"lol\":\"" + root.filePath("lol").toUtf8() + "\"}");
     // The picker reads current names/descriptions, not the registry alias.
@@ -122,6 +122,14 @@ int main(int argc, char **argv)
     app.processEvents();
     auto *tabs = editor.findChild<QTabWidget *>();
     check(tabs->count() == 5 && tabs->tabText(1) == "Live Reload", "tab order");
+    QCheckBox *filesNotice = nullptr, *scssNotice = nullptr;
+    for (auto *box : editor.findChildren<QCheckBox *>()) {
+        if (box->text() == "Уведомлять об изменениях файлов") filesNotice = box;
+        if (box->text() == "Уведомлять о компиляции SCSS") scssNotice = box;
+    }
+    check(filesNotice && scssNotice && filesNotice->isChecked() && scssNotice->isChecked(), "legacy notifications");
+    filesNotice->setChecked(false);
+    check(scssNotice->isEnabled() && scssNotice->isChecked(), "independent SCSS notification");
     auto *page = tabs->widget(0);
     QGroupBox *format = nullptr, *scss = nullptr;
     for (auto *group : page->findChildren<QGroupBox *>()) {
@@ -222,6 +230,8 @@ int main(int argc, char **argv)
         if (b->text() == "Экспорт настроек…") b->click();
     editor.close();
     auto copy = parseConfig(readSettingsFile(output, error));
+    check(!json_object_get_boolean(member(copy.get(), "notifications")) &&
+          json_object_get_boolean(member(copy.get(), "scssNotifications")), "SCSS notification export");
     check(error.isEmpty() && stringValue(member(copy.get(), "description")) == "Edited", "unsaved changes");
     check(stringValue(member(copy.get(), "cssIndent")) == "tabs" &&
           json_object_get_int(member(copy.get(), "cssIndentTabs")) == 3 &&

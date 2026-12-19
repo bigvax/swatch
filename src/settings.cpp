@@ -1144,6 +1144,9 @@ private:
         auto *advanced = advancedPage->addSection("Уведомления и трей", 0);
         notifications = checkbox(advanced, "Уведомлять об изменениях файлов",
                                  json_object_get_boolean(member(config, "notifications")));
+        const auto *scssOption = member(config, "scssNotifications");
+        scssNotifications = checkbox(advanced, "Уведомлять о компиляции SCSS",
+                                     scssOption ? json_object_get_boolean(scssOption) : notifications->isChecked());
         const auto *errorOption = member(config, "errorNotifications");
         errorNotifications = checkbox(advanced, "Уведомлять об ошибках",
                                       !errorOption || json_object_get_boolean(errorOption));
@@ -2322,6 +2325,7 @@ private:
         json_object_object_add(obj, "logArchives", json_object_new_int(logArchives->value()));
         json_object_object_add(obj, "phpErrorLog", jsonString(phpErrorLog->text()));
         json_object_object_add(obj, "notifications", json_object_new_boolean(notifications->isChecked()));
+        json_object_object_add(obj, "scssNotifications", json_object_new_boolean(scssNotifications->isChecked()));
         json_object_object_add(obj, "errorNotifications", json_object_new_boolean(errorNotifications->isChecked()));
         json_object_object_add(obj, "tray", json_object_new_boolean(tray->isChecked()));
         json_object_object_add(obj, "silenceDeprecations", jsonList(warnings));
@@ -2551,6 +2555,10 @@ private:
         }
 
         const Json config = parseConfig(editSource);
+        // Freeze the inherited SCSS choice when changing the old shared flag.
+        if (!member(config.get(), "scssNotifications") &&
+            !json_object_equal(member(edited.get(), "notifications"), member(baseline.get(), "notifications")))
+            json_object_object_add(config.get(), "scssNotifications", json_object_new_boolean(scssNotifications->isChecked()));
         json_object_object_foreach(edited.get(), key, value) {
             auto *before = member(baseline.get(), key);
             if (json_object_equal(value, before))
@@ -2694,7 +2702,7 @@ private:
     QPlainTextEdit *jsPaths;
     QTableWidget *targets, *tasks;
     QComboBox *style, *indent, *processor, *flexbox, *grid;
-    QCheckBox *sourceMap, *live, *lan, *notifications, *errorNotifications, *tray, *removePrefixes;
+    QCheckBox *sourceMap, *live, *lan, *notifications, *scssNotifications, *errorNotifications, *tray, *removePrefixes;
     QSpinBox *logRows, *logSize, *logArchives;
     QSpinBox *port, *indentWidth, *indentTabs;
     QPlainTextEdit *extensions, *ignore, *warnings, *browsers, *autoBrowsers;
@@ -3067,9 +3075,23 @@ static int trayMenu(const QStringList &args)
         action->setIconVisibleInMenu(true);
         action->setData(10 + (i - 6) / 3);
     }
+    // Plasma supplies the click position. XWayland may report a stale cursor
+    // on a different output while the panel still owns the pointer.
     QPoint pos(args[2].toInt(), args[3].toInt());
-    if (pos.isNull() || pos == QPoint(-1, -1) || QApplication::platformName() == "xcb")
+    QScreen *screen = QGuiApplication::screenAt(pos);
+    if (!screen || pos.isNull() || pos == QPoint(-1, -1)) {
         pos = QCursor::pos();
+        screen = QGuiApplication::screenAt(pos);
+    }
+    if (screen) {
+        menu.setScreen(screen);
+        const QRect area = screen->availableGeometry();
+        const QSize size = menu.sizeHint();
+        if (pos.y() + size.height() > area.bottom() + 1)
+            pos.ry() -= size.height();
+        pos.setX(qBound(area.left(), pos.x(), qMax(area.left(), area.right() + 1 - size.width())));
+        pos.setY(qBound(area.top(), pos.y(), qMax(area.top(), area.bottom() + 1 - size.height())));
+    }
     auto *selected = menu.exec(pos);
     return selected ? selected->data().toInt() : 0;
 }

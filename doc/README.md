@@ -1,8 +1,8 @@
-# Swatch 0.3.42
+# Swatch 0.3.43
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.42](https://github.com/bigvax/swatch/releases/tag/v0.3.42) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.43](https://github.com/bigvax/swatch/releases/tag/v0.3.43) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -23,9 +23,9 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-0.3.43-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-0.3.43-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
 
@@ -93,7 +93,7 @@ Dart Sass, Lightning CSS, Node.js, Autoprefixer и esbuild входят в ZIP.
 Папки всех исходных файлов из `targets` и их подкаталоги наблюдаются автоматически, в том числе при нескольких независимых деревьях SCSS. Необязательное поле `watch` добавляет ещё одну папку для общих зависимостей; его можно оставить пустым или не указывать. Пересекающиеся деревья наблюдаются один раз. Это работает в Linux и Windows.
 
 Используются поля `name`, `watch`, `targets`, `style`, `sourceMap`,
-`silenceDeprecations` и `notifications` из существующей конфигурации.
+`silenceDeprecations`, `notifications`, `scssNotifications` и `errorNotifications` из существующей конфигурации.
 Поддерживаются комментарии в JSON. В Linux системные уведомления отправляются
 через `notify-send`, если доступна пользовательская сессия.
 
@@ -143,7 +143,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.42-1_amd64.deb
+sudo apt install ./swatch-site_0.3.43-1_amd64.deb
 /usr/bin/swatch --help
 ```
 
@@ -336,11 +336,12 @@ systemd. При запуске в терминале Swatch сохраняет �
 показывается с информационным значком. Опция `"tray": false` выключает
 значок проекта и уведомление о его состоянии.
 
-На вкладке «Дополнительно» есть два независимых параметра.
-«Уведомлять об изменениях файлов» (`notifications`) управляет уведомлениями
-об обновлении CSS и страницы. «Уведомлять об ошибках»
-(`errorNotifications`, включён по умолчанию) управляет уведомлениями об
-ошибках сборки, наблюдения, Live Reload и подключённого журнала PHP или Nginx.
+На вкладке «Дополнительно» можно независимо настроить три вида уведомлений.
+
+- «Уведомлять об изменениях файлов» (`notifications`) — обновление стилей или страницы через Live Reload.
+- «Уведомлять о компиляции SCSS» (`scssNotifications`) — успешная сборка после изменения исходников. Если ключ отсутствует, используется значение `notifications`.
+- «Уведомлять об ошибках» (`errorNotifications`, включено по умолчанию) — ошибки сборки, наблюдения, Live Reload и подключённого журнала PHP или Nginx.
+
 При запуске Swatch уведомляет только о новых записях в подключённом журнале.
 
 ## Пользовательские задачи сборки

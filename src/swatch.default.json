@@ -27,8 +27,9 @@
 	"logMaxMiB": 5,
 	"logArchives": 3,
 
-	// Системные уведомления об изменениях файлов и ошибках настраиваются отдельно.
+	// Уведомления Live Reload, об успешной компиляции SCSS и об ошибках настраиваются отдельно.
 	"notifications": true,
+	"scssNotifications": true,
 	"errorNotifications": true,
 
 	// Скрыть предупреждения об устаревших @import, if() и глобальных функциях Sass.

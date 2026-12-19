@@ -38,20 +38,20 @@ Swatch помогает разрабатывать сайты локально �
 - **Настройки проекта.** Окно Swatch позволяет создать проект, настроить сборку
   SCSS, отступы и карты исходников CSS, постобработку, Live Reload и уведомления.
   Swatch проверяет параметры перед сохранением.
-- **Уведомления и журнал.** Swatch сообщает о результате сборки. В журнале можно
+- **Уведомления и журнал.** На вкладке [«Дополнительно»](doc/help.md#дополнительно) можно отдельно включить сообщения об успешной компиляции SCSS, обновлениях Live Reload и ошибках. В журнале можно
   искать по записям, отфильтровать ошибки, удалить отмеченные строки или очистить
   журнал целиком. Щелчок по записи открывает подробности диагностики Sass и PHP.
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Стабильная версия Swatch 0.3.42
+## Стабильная версия Swatch 0.3.43
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-site_0.3.42-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.42/swatch-0.3.42-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-site_0.3.43-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-0.3.43-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-0.3.43-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.43/swatch-0.3.43-win-x64.zip) |
 
-[Страница релиза v0.3.42](https://github.com/bigvax/swatch/releases/tag/v0.3.42)
+[Страница релиза v0.3.43](https://github.com/bigvax/swatch/releases/tag/v0.3.43)
 
 Установщик Windows добавляет Swatch в меню «Пуск» и предлагает создать ярлык рабочего стола (включено по умолчанию). Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer и esbuild входят в сборки для Windows.

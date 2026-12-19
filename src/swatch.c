@@ -692,9 +692,14 @@ static bool compile(json_object *config, const char *input, const char *output, 
     return ok;
 }
 
-static void notify_project(json_object *config, const char *project, const char *message, bool error)
+enum notification_kind { NOTICE_FILES, NOTICE_SCSS, NOTICE_ERROR };
+
+static void notify_project(json_object *config, const char *project, const char *message, enum notification_kind kind)
 {
+    const bool error = kind == NOTICE_ERROR;
     json_object *flag = member(config, error ? "errorNotifications" : "notifications");
+    if (kind == NOTICE_SCSS && member(config, "scssNotifications"))
+        flag = member(config, "scssNotifications");
     if (!(flag ? json_object_get_boolean(flag) : error) ||
         !(getenv("DBUS_SESSION_BUS_ADDRESS") || getenv("XDG_RUNTIME_DIR")))
         return;
@@ -732,7 +737,7 @@ static bool build(json_object *config, const char *project, bool *warnings, bool
         if (!stopped && (!ok || changed)) {
             g_autofree char *message = g_strdup_printf("%s\n%s",
                 ok ? "CSS обновлён" : "Ошибка сборки SCSS", ok ? output : input);
-            notify_project(config, project, message, !ok);
+            notify_project(config, project, message, ok ? NOTICE_SCSS : NOTICE_ERROR);
         }
     }
     return success && !stopped;
@@ -1227,7 +1232,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     const bool watches_scss = json_object_object_length(member(config, "targets")) != 0;
     if (watches_scss && !watch_scss(&scss, config, directory, true, excluded)) {
         perror("SCSS");
-        notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", true);
+        notify_project(config, project, "Ошибка запуска наблюдения за SCSS. Подробности в журнале.", NOTICE_ERROR);
         watcher_close(&scss);
         return false;
     }
@@ -1245,7 +1250,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
     } else if (live->proxy) {
         const char *message = "Live Reload не запущен. Проверь папку наблюдения и порт.";
         fprintf(stderr, "Error: %s\n", message);
-        notify_project(config, project, message, true);
+        notify_project(config, project, message, NOTICE_ERROR);
         watcher_close(&pages);
     }
     tray_update(tray, true, server != NULL);
@@ -1321,13 +1326,13 @@ static bool watch(json_object *config, char *directory, const char *project, str
             if (count) {
                 g_autofree char *message = count == 1 ? g_strdup_printf("Ошибка PHP / веб-сервера\n%.250s", latest) :
                     g_strdup_printf("Ошибок PHP / веб-сервера: %u. Подробности в журнале.", count);
-                notify_project(config, project, message, true);
+                notify_project(config, project, message, NOTICE_ERROR);
             }
             g_autofree char *error = live_take_error(server);
             if (error) {
                 fprintf(stderr, "Error: Live Reload: %s\n", error);
                 if (!count)
-                    notify_project(config, project, error, true);
+                    notify_project(config, project, error, NOTICE_ERROR);
             }
             diagnostics_at = now + 400;
         }
@@ -1353,7 +1358,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
                                    : "Live reload: обновление страницы.");
             if (g_hash_table_size(page_changes))
                 notify_project(config, project, kind == RELOAD_CSS ? "Live Reload обновил стили."
-                                                                   : "Live Reload обновил страницу.", false);
+                                                                   : "Live Reload обновил страницу.", NOTICE_FILES);
             log_file_changes(page_changes, "Ok", "Live reload");
             live_notify(server, kind);
         } else if (pages_at && scss_at && reload_css && pages_at < scss_at) {
@@ -1361,7 +1366,7 @@ static bool watch(json_object *config, char *directory, const char *project, str
         }
     }
     if (!ok && !stopped)
-        notify_project(config, project, "Ошибка наблюдения за файлами. Подробности в журнале.", true);
+        notify_project(config, project, "Ошибка наблюдения за файлами. Подробности в журнале.", NOTICE_ERROR);
     live_stop(server);
     watcher_close(&scss);
     watcher_close(&pages);
@@ -1397,7 +1402,7 @@ static void validate(json_object *config)
             exit(EXIT_FAILURE);
         }
     }
-    const char *flags[] = {"notifications", "errorNotifications", "sourceMap", "tray"};
+    const char *flags[] = {"notifications", "scssNotifications", "errorNotifications", "sourceMap", "tray"};
     for (size_t i = 0; i < sizeof flags / sizeof flags[0]; i++) {
         json_object *flag = member(config, flags[i]);
         if (flag && !json_object_is_type(flag, json_type_boolean)) {

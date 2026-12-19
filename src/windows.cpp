@@ -92,6 +92,7 @@ struct Project {
     unsigned indentWidth = 2;
     bool sourceMap = false;
     bool notifications = false;
+    bool scssNotifications = false;
     bool errorNotifications = true;
     QByteArray phpLog;
     LogLimits logLimits;
@@ -389,6 +390,14 @@ bool parseProject(const QString &path, const QString &alias, Project &project, Q
     data.indentWidth = unsigned(number);
     data.sourceMap = json_object_get_boolean(field("sourceMap"));
     data.notifications = json_object_get_boolean(field("notifications"));
+    data.scssNotifications = data.notifications;
+    if (auto *option = field("scssNotifications")) {
+        if (!json_object_is_type(option, json_type_boolean)) {
+            error = "scssNotifications должен быть true или false.";
+            return false;
+        }
+        data.scssNotifications = json_object_get_boolean(option);
+    }
     if (auto *option = field("errorNotifications")) {
         if (!json_object_is_type(option, json_type_boolean)) {
             error = "errorNotifications должен быть true или false.";
@@ -812,7 +821,8 @@ public:
             const bool changed = !buildChanges.isEmpty();
             logFileChanges(buildChanges, !success ? "Error" : buildWarnings ? "Warning" : "Ok", "Сборка SCSS");
             if (running && (!success || changed))
-                notify(success ? "CSS обновлён" : "Ошибка сборки SCSS. Подробности в журнале.", !success);
+                notify(success ? "CSS обновлён" : "Ошибка сборки SCSS. Подробности в журнале.",
+                       success ? Notice::Scss : Notice::Error);
             if (!running)
                 return;
             checkChanges(true);
@@ -954,9 +964,14 @@ public:
 private:
     QString logPath() const { return statePath(key + ".log"); }
 
-    void notify(const QString &message, bool error)
+    enum class Notice { Files, Scss, Error };
+
+    void notify(const QString &message, Notice kind)
     {
-        if (!(error ? project.errorNotifications : project.notifications) || !QSystemTrayIcon::isSystemTrayAvailable())
+        const bool error = kind == Notice::Error;
+        const bool enabled = error ? project.errorNotifications :
+                             kind == Notice::Scss ? project.scssNotifications : project.notifications;
+        if (!enabled || !QSystemTrayIcon::isSystemTrayAvailable())
             return;
         if (!project.tray) {
             notificationTimer.start(10000);
@@ -970,7 +985,7 @@ private:
     {
         log("Error: " + message);
         if (showNotification)
-            notify(message, true);
+            notify(message, Notice::Error);
     }
 
     void pollDiagnostics()
@@ -982,7 +997,7 @@ private:
         if (count) {
             const QString message = count == 1 ? "Ошибка PHP / веб-сервера\n" + QString::fromUtf8(latest).left(250) :
                 QString("Ошибок PHP / веб-сервера: %1. Подробности в журнале.").arg(count);
-            notify(message, true);
+            notify(message, Notice::Error);
         }
         if (char *error = live_take_error(preview)) {
             reportError("Live Reload: " + QString::fromUtf8(error), count == 0);
@@ -1040,7 +1055,7 @@ private:
         pagePending = false;
         pageTimer.stop();
         if (!pageChanges.isEmpty())
-            notify(kind == RELOAD_CSS ? "Live Reload обновил стили." : "Live Reload обновил страницу.", false);
+            notify(kind == RELOAD_CSS ? "Live Reload обновил стили." : "Live Reload обновил страницу.", Notice::Files);
         logFileChanges(pageChanges, "Ok", "Live Reload");
         live_notify(preview, kind);
         log(kind == RELOAD_CSS ? "Live Reload: обновление стилей."
