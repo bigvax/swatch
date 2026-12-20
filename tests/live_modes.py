@@ -37,6 +37,40 @@ def check_sources():
 check_sources()
 
 
+def check_locked_output():
+    # Windows readers normally deny delete sharing. Hold the old CSS until
+    # Swatch reports its first failed replacement, then let the retry succeed.
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        (root / "app.scss").write_text(".test { padding: 3px; }")
+        css = root / "app.css"
+        css.write_text("/* previous */")
+        config = root / "swatch.json"
+        config.write_text(json.dumps(dict(tray=False, liveReload=False, cssProcessor="none",
+                                          targets={"app.scss": "app.css"})))
+        log = root / "errors.log"
+        with log.open("wb") as errors, css.open("rb") as reader:
+            proc = subprocess.Popen([binary, "--once", "-c", config], stderr=errors)
+            try:
+                deadline = time.monotonic() + 20
+                while not log.stat().st_size and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.01)
+                assert reader.read() == b"/* previous */"
+                reader.close()
+                assert proc.wait(timeout=10) == 0, log.read_bytes()
+                assert b"app.css" in log.read_bytes(), "replacement was not exercised"
+                assert "3px" in css.read_text()
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        print("Locked CSS replacement OK")
+
+
+if sys.platform == "win32":
+    check_locked_output()
+
+
 def exercise(mode):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)

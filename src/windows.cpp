@@ -42,6 +42,7 @@ extern "C" {
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QTimer>
+#include <QThread>
 
 using namespace swatch;
 
@@ -468,6 +469,24 @@ QString compilerPath()
 #endif
 }
 
+// A Windows reader can briefly deny replacement of the destination. Keep
+// publishing atomically and retry only the final rename, never the Sass build.
+bool publishOutput(const QString &path, const QByteArray &bytes)
+{
+    for (int attempt = 0; ; ++attempt) {
+        QSaveFile file(path);
+        if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit())
+            return true;
+        if (file.error() != QFileDevice::RenameError || attempt == 10) {
+            out("Не удалось сохранить " + QDir::toNativeSeparators(path) + ": " + file.errorString(), stderr);
+            return false;
+        }
+        if (attempt == 0)
+            out("Повторная попытка замены " + QDir::toNativeSeparators(path) + ": " + file.errorString(), stderr);
+        QThread::msleep(100);
+    }
+}
+
 bool publishTarget(const Target &target, const Project &project)
 {
     const QString folder = QFileInfo(target.output).absolutePath();
@@ -533,11 +552,11 @@ bool publishTarget(const Target &target, const Project &project)
             if (source.startsWith("../"))
                 json_object_array_put_idx(sources, i, json_object_new_string(source.mid(3).toUtf8().constData()));
         }
-        if (!writeFile(target.output + ".map", json_object_to_json_string_ext(map.get(), JSON_C_TO_STRING_PLAIN)))
+        if (!publishOutput(target.output + ".map", json_object_to_json_string_ext(map.get(), JSON_C_TO_STRING_PLAIN)))
             return false;
     }
     const QByteArray css = readFile(staged);
-    return !css.isNull() && writeFile(target.output, css);
+    return !css.isNull() && publishOutput(target.output, css);
 }
 
 int buildProject(const Project &project)
