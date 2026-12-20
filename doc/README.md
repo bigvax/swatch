@@ -1,8 +1,8 @@
-# Swatch 0.3.44
+# Swatch 0.3.45
 
 Руководство по установке, настройке и сборке Swatch для Linux и Windows.
 
-[Стабильная версия v0.3.44](https://github.com/bigvax/swatch/releases/tag/v0.3.44) · [История изменений](CHANGELOG.md)
+[Стабильная версия v0.3.45](https://github.com/bigvax/swatch/releases/tag/v0.3.45) · [История изменений](CHANGELOG.md)
 
 [Руководство пользователя](help.md) содержит примеры настройки и снимки всех вкладок.
 
@@ -23,11 +23,13 @@
 
 Swatch проверен на **MS Windows 11 26H2**.
 
-- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-0.3.44-win-x64-setup.exe).
+- [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-0.3.45-win-x64-setup.exe).
   Создаёт ярлык в меню «Пуск»; ярлык рабочего стола включён по умолчанию и выбирается при установке.
-- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-0.3.44-win-x64.zip).
+- [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-0.3.45-win-x64.zip).
   Распакуй весь архив в отдельную папку и запусти `Swatch-Tray.exe`.
   Исполняемые файлы и библиотеки из подпапки `runtime` нужны для работы Swatch.
+
+Если Windows временно блокирует замену CSS или карты исходников, Swatch делает до десяти повторных попыток с интервалом 100 мс. Подробнее см. в [справке](help.md#если-windows-не-даёт-заменить-css).
 
 В окне Swatch выбери «Создать проект…» или открой существующий проект.
 Если в выбранном каталоге уже есть `swatch.json`, мастер предложит использовать
@@ -143,7 +145,7 @@ swatch demo
 Готовый пакет для amd64 требует glibc 2.39 и Qt 6.8 или новее.
 
 ```bash
-sudo apt install ./swatch-site_0.3.44-1_amd64.deb
+sudo apt install ./swatch-site_0.3.45-1_amd64.deb
 /usr/bin/swatch --help
 ```
 

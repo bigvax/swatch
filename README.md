@@ -44,14 +44,16 @@ Swatch помогает разрабатывать сайты локально �
 - **Несколько проектов.** У каждого проекта свои настройки. По имени можно
   выбрать, какой проект запустить или остановить.
 
-## Стабильная версия Swatch 0.3.44
+## Стабильная версия Swatch 0.3.45
+
+В Windows Swatch теперь повторяет замену CSS и карты исходников при кратковременной блокировке файла. [Что делать, если файл остаётся занят](doc/help.md#если-windows-не-даёт-заменить-css).
 
 | Платформа | Пакеты |
 | --- | --- |
-| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-site_0.3.44-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-0.3.44-linux-x86_64.tar.gz) |
-| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-0.3.44-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.44/swatch-0.3.44-win-x64.zip) |
+| Linux x86-64 | [Пакет .deb](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-site_0.3.45-1_amd64.deb) · [Архив .tar.gz](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-0.3.45-linux-x86_64.tar.gz) |
+| Windows x64 | [Установщик Inno Setup (.exe)](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-0.3.45-win-x64-setup.exe) · [Портативный ZIP](https://github.com/bigvax/swatch/releases/download/v0.3.45/swatch-0.3.45-win-x64.zip) |
 
-[Страница релиза v0.3.44](https://github.com/bigvax/swatch/releases/tag/v0.3.44)
+[Страница релиза v0.3.45](https://github.com/bigvax/swatch/releases/tag/v0.3.45)
 
 Установщик Windows добавляет Swatch в меню «Пуск» и предлагает создать ярлык рабочего стола (включено по умолчанию). Если выбрал портативный ZIP, распакуй его целиком и запусти `Swatch-Tray.exe`.
 Dart Sass, Lightning CSS и Node.js с Autoprefixer и esbuild входят в сборки для Windows.
